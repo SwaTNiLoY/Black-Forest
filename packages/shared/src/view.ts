@@ -17,6 +17,8 @@ export interface FogView { id: string; hexes: HexKey[]; bridgeEdges: string[] }
 export interface GameView {
   you: string; version: number; id: string; config: GameConfig;
   tiles: Tile[]; ports: Port[]; fog: FogView[];
+  /** every sea-lane edge (hidden or already explored); lanes are buildable like normal road edges */
+  lanes: string[];
   players: PublicPlayer[]; order: string[];
   current: string; step: Step; turnNumber: number; dice: [number, number] | null; robber: HexKey;
   bankCounts: ResourceHand; devDeckCount: number;
@@ -33,6 +35,7 @@ export function getView(s: GameState, viewer: string): GameView {
     you: viewer, version: s.version, id: s.id, config: s.config,
     tiles: s.map.tiles.filter((t) => t.terrain !== 'sea' && isIslandRevealed(s, t.island)),
     ports: s.map.ports.filter((p) => isIslandRevealed(s, p.island)),
+    lanes: s.map.islands.flatMap((i) => i.bridgeEdges),
     fog: s.map.islands.filter((i) => i.hidden && !s.revealed.includes(i.id)).map((i) => ({ id: i.id, hexes: i.fogHexes, bridgeEdges: i.bridgeEdges })),
     players: s.players.map((p) => ({
       id: p.id, name: p.name, color: p.color, seat: p.seat,

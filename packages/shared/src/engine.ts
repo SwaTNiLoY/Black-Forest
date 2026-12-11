@@ -7,7 +7,7 @@ import { holderRand, shuffle } from './rng';
 import {
   PLAYER_COLORS, RESOURCES, TERRAIN_RESOURCE,
   type Action, type ActionResult, type DevCardType, type GameConfig, type GameEvent, type GameState,
-  type HexKey, type PlayerState, type Rand, type Resource, type ResourceHand, type Tile,
+  type HexKey, type PlayerColor, type PlayerState, type Rand, type Resource, type ResourceHand, type Tile,
 } from './types';
 
 export const COSTS = {
@@ -33,6 +33,8 @@ export interface NewGameOptions {
   mapSeed?: number;
   turnTimerSec?: number | null;
   shufflePlayers?: boolean;
+  /** keep lobby colours (player id -> colour); defaults to seat order */
+  colors?: Record<string, PlayerColor>;
   rand?: Rand;
 }
 
@@ -49,7 +51,7 @@ export function createGame(o: NewGameOptions): GameState {
   const rand = o.rand ?? holderRand(holder);
   const seated = o.shufflePlayers === false ? o.players.slice() : shuffle(o.players.slice(), rand);
   const players: PlayerState[] = seated.map((p, seat) => ({
-    id: p.id, name: p.name, color: PLAYER_COLORS[seat]!, seat, resources: emptyHand(), devCards: [],
+    id: p.id, name: p.name, color: o.colors?.[p.id] ?? PLAYER_COLORS[seat]!, seat, resources: emptyHand(), devCards: [],
     playedKnights: 0, roads: [], settlements: [], cities: [],
   }));
   const deck: DevCardType[] = [];

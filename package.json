@@ -2,9 +2,15 @@
   "name": "black-forest",
   "private": true,
   "version": "0.1.0",
-  "workspaces": ["packages/*"],
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
-    "test": "npm -w @bf/shared run test",
-    "typecheck": "npm -w @bf/shared run typecheck"
+    "dev:server": "npm -w @bf/server run dev",
+    "dev:client": "npm -w @bf/client run dev",
+    "build": "npm -w @bf/client run build && npm -w @bf/server run build",
+    "start": "npm -w @bf/server run start",
+    "test": "npm -w @bf/shared run test && npm -w @bf/server run test && npm -w @bf/client run test",
+    "typecheck": "npm -w @bf/shared run typecheck && npm -w @bf/server run typecheck && npm -w @bf/client run typecheck"
   }
 }

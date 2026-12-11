@@ -184,10 +184,10 @@ function pay(s: GameState, p: PlayerState, cost: Partial<ResourceHand>) {
   if (!covers(p.resources, cost)) fail('Not enough resources');
   subHand(p.resources, cost); addHand(s.bank, cost);
 }
-function revealIslands(s: GameState, pid: string, edge: string, ev: GameEvent[]) {
+function revealIslands(s: GameState, pid: string, verts: string[], ev: GameEvent[]) {
   const b = getBoard(s.map);
   const ids = new Set<string>();
-  for (const v of edgeEnds(edge)) for (const h of b.vertices.get(v)!.hexes) {
+  for (const v of verts) for (const h of b.vertices.get(v)!.hexes) {
     const t = b.tiles.get(h)!;
     if (!isIslandRevealed(s, t.island)) ids.add(t.island);
   }
@@ -199,17 +199,18 @@ function revealIslands(s: GameState, pid: string, edge: string, ev: GameEvent[])
 function placeRoad(s: GameState, p: PlayerState, edge: string, ev: GameEvent[]) {
   p.roads.push(edge);
   ev.push({ type: 'buildRoad', player: p.id, edge });
-  revealIslands(s, p.id, edge, ev);
+  revealIslands(s, p.id, edgeEnds(edge), ev);
 }
 function produce(s: GameState, sum: number, ev: GameEvent[]) {
   const b = getBoard(s.map), occ = occupancy(s);
   const want: Record<Resource, Record<string, number>> = { wood: {}, brick: {}, sheep: {}, wheat: {}, ore: {} };
+  const srcAll: Array<{ hex: string; vertex: string; player: string; resource: Resource; n: number }> = [];
   for (const t of s.map.tiles) {
     const res = TERRAIN_RESOURCE[t.terrain];
     if (!res || t.number !== sum || !isIslandRevealed(s, t.island) || `${t.q},${t.r}` === s.robber) continue;
     for (const v of hexCorners(`${t.q},${t.r}`)) {
       const o = occ.get(v);
-      if (o) want[res][o.pid] = (want[res][o.pid] ?? 0) + (o.type === 'city' ? 2 : 1);
+      if (o) { const n = o.type === 'city' ? 2 : 1; want[res][o.pid] = (want[res][o.pid] ?? 0) + n; srcAll.push({ hex: `${t.q},${t.r}`, vertex: v, player: o.pid, resource: res, n }); }
     }
   }
   void b;
@@ -229,7 +230,8 @@ function produce(s: GameState, sum: number, ev: GameEvent[]) {
       (gains[pid] ??= emptyHand())[r] += n;
     }
   }
-  ev.push({ type: 'produce', sum, gains, shortage });
+  const sources = srcAll.filter((x) => (gains[x.player]?.[x.resource] ?? 0) > 0);
+  ev.push({ type: 'produce', sum, gains, shortage, sources });
 }
 function robberCandidates(s: GameState, pid: string, hex: HexKey): string[] {
   const occ = occupancy(s);
@@ -304,6 +306,7 @@ function handle(s: GameState, p: PlayerState, a: Action, rand: Rand, ev: GameEve
       p.settlements.push(a.vertex);
       s.setup.lastSettlement = a.vertex;
       ev.push({ type: 'buildSettlement', player: p.id, vertex: a.vertex });
+      revealIslands(s, p.id, [a.vertex], ev);
       if (s.setup.index >= s.order.length) { // second round pays out
         const b = getBoard(s.map);
         const gains = emptyHand();
@@ -311,7 +314,8 @@ function handle(s: GameState, p: PlayerState, a: Action, rand: Rand, ev: GameEve
           const res = TERRAIN_RESOURCE[b.tiles.get(h)!.terrain];
           if (res && isRevealedLand(s, b.tiles.get(h)) && s.bank[res] > 0) { s.bank[res]--; p.resources[res]++; bump(gains, res); }
         }
-        ev.push({ type: 'produce', sum: 0, gains: { [p.id]: gains }, shortage: [] });
+        const sources = b.vertices.get(a.vertex)!.hexes.flatMap((h) => { const res = TERRAIN_RESOURCE[b.tiles.get(h)!.terrain]; return res && isRevealedLand(s, b.tiles.get(h)) && gains[res] > 0 ? [{ hex: h, vertex: a.vertex, player: p.id, resource: res, n: 1 }] : []; });
+        ev.push({ type: 'produce', sum: 0, gains: { [p.id]: gains }, shortage: [], sources });
       }
       s.step = 'setupRoad';
       return;
@@ -372,6 +376,7 @@ function handle(s: GameState, p: PlayerState, a: Action, rand: Rand, ev: GameEve
       pay(s, p, COSTS.settlement);
       p.settlements.push(a.vertex);
       ev.push({ type: 'buildSettlement', player: p.id, vertex: a.vertex });
+      revealIslands(s, p.id, [a.vertex], ev);
       return;
     }
     case 'buildCity': {

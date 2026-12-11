@@ -1,4 +1,4 @@
-import { hiddenPoints, isIslandRevealed, publicPoints, totalPoints } from './engine';
+import { hiddenPoints, isIslandRevealed, longestRoadLength, publicPoints, totalPoints } from './engine';
 import { handTotal } from './hands';
 import type { DevCard, GameConfig, HexKey, PlayerColor, Port, ResourceHand, Step, Tile, TradeOffer } from './types';
 import type { GameState } from './types';
@@ -7,7 +7,7 @@ export interface PublicPlayer {
   id: string; name: string; color: PlayerColor; seat: number;
   resourceCount: number; devCardCount: number; playedKnights: number;
   roads: string[]; settlements: string[]; cities: string[];
-  points: number; hasLongestRoad: boolean; hasLargestArmy: boolean;
+  points: number; roadLength: number; hasLongestRoad: boolean; hasLargestArmy: boolean;
   /** only filled in when the game is over */
   finalPoints?: number; revealedVictoryCards?: number;
 }
@@ -41,7 +41,7 @@ export function getView(s: GameState, viewer: string): GameView {
       id: p.id, name: p.name, color: p.color, seat: p.seat,
       resourceCount: handTotal(p.resources), devCardCount: p.devCards.length, playedKnights: p.playedKnights,
       roads: p.roads, settlements: p.settlements, cities: p.cities,
-      points: publicPoints(s, p), hasLongestRoad: s.longestRoad.holder === p.id, hasLargestArmy: s.largestArmy.holder === p.id,
+      points: publicPoints(s, p), roadLength: longestRoadLength(s, p.id), hasLongestRoad: s.longestRoad.holder === p.id, hasLargestArmy: s.largestArmy.holder === p.id,
       ...(done ? { finalPoints: totalPoints(s, p), revealedVictoryCards: hiddenPoints(p) } : {}),
     })),
     order: s.order, current: s.current, step: s.step, turnNumber: s.turnNumber, dice: s.dice, robber: s.robber,

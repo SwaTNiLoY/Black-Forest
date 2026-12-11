@@ -1,7 +1,7 @@
 import { randomInt, randomBytes, randomUUID } from 'node:crypto';
 import {
   PLAYER_COLORS, applyAction, chooseBotAction, createGame, getView, redactEvent,
-  type Action, type GameEnvelope, type GameEvent, type GameState, type LobbyView, type LogEntry, type PlayerColor, type RoomSettings,
+  type Action, type ChatMessage, type GameEnvelope, type GameEvent, type GameState, type LobbyView, type LogEntry, type PlayerColor, type RoomSettings,
 } from '@bf/shared';
 export type { GameEnvelope, LobbyView, LogEntry, RoomSettings };
 
@@ -242,8 +242,10 @@ export class Room {
     if (!r.ok) bad(r.error);
     if (r.ok) this.commit(r.state, r.events);
   }
+  private lastTypes = new Set<string>();
   private commit(state: GameState, events: GameEvent[]) {
     this.game = state;
+    this.lastTypes = new Set(events.map((e) => e.type));
     this.logEvents(events);
     this.touch();
     this.afterChange();
@@ -295,7 +297,17 @@ export class Room {
     }
     // bots
     if (this.botTimer) { clearTimeout(this.botTimer); this.botTimer = null; }
-    if (this.botActor()) this.botTimer = setTimeout(() => this.botStep(), this.deps.opts.botDelayMs);
+    if (this.botActor()) this.botTimer = setTimeout(() => this.botStep(), this.paceDelay());
+  }
+  /** Give players time to watch: dice, robber and discoveries get a longer pause than ordinary moves. */
+  private paceDelay(): number {
+    const base = this.deps.opts.botDelayMs;
+    if (base <= 0) return 0;
+    const t = this.lastTypes;
+    if (t.has('roll')) return base * 1.7;
+    if (t.has('robber') || t.has('steal') || t.has('islandRevealed') || t.has('playKnight')) return base * 1.5;
+    if (t.has('turn')) return base * 1.2;
+    return base;
   }
   private botActor(): { id: string } | null {
     const g = this.game!;
@@ -353,6 +365,20 @@ export class Room {
     this.commit(s, events);
   }
 
+  // ---------------------------------------------------------------- chat
+  chatLog: ChatMessage[] = [];
+  private chatSeq = 0;
+  chat(id: string, text: unknown) {
+    const m = this.member(id);
+    if (typeof text !== 'string') bad('Message required');
+    const clean = (text as string).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200);
+    if (!clean) bad('Message required');
+    const msg: ChatMessage = { id: ++this.chatSeq, from: m.id, name: m.name, text: clean, t: this.deps.now() };
+    this.chatLog.push(msg); if (this.chatLog.length > 100) this.chatLog.shift();
+    for (const x of this.members) if (x.socketId) this.deps.emit(x.socketId, 'chat', msg);
+    this.touch();
+  }
+
   // ---------------------------------------------------------------- views / broadcast
   lobbyView(viewer: string): LobbyView {
     return {
@@ -362,16 +388,17 @@ export class Room {
     };
   }
   gameEnvelope(viewer: string, events: LogEntry[], reset: boolean): GameEnvelope {
-    const connected: Record<string, boolean> = {}, bc: Record<string, boolean> = {};
-    for (const m of this.members) { connected[m.id] = m.connected; bc[m.id] = m.botControlled && !m.isBot; }
+    const connected: Record<string, boolean> = {}, bc: Record<string, boolean> = {}, bots: Record<string, boolean> = {};
+    for (const m of this.members) { connected[m.id] = m.connected; bc[m.id] = m.botControlled && !m.isBot; bots[m.id] = m.isBot; }
     return {
-      view: getView(this.game!, viewer), connected, botControlled: bc, deadline: this.deadline, serverTime: this.deps.now(),
+      view: getView(this.game!, viewer), connected, botControlled: bc, bots, deadline: this.deadline, serverTime: this.deps.now(),
       events: events.map((e) => ({ ...e, ev: redactEvent(e.ev, viewer) })), reset,
     };
   }
   private sendTo(m: Member, reset: boolean) {
     if (!m.socketId) return;
     this.deps.emit(m.socketId, 'lobby', this.lobbyView(m.id));
+    if (reset) this.deps.emit(m.socketId, 'chat:history', this.chatLog);
     if (this.game) this.deps.emit(m.socketId, 'game', this.gameEnvelope(m.id, reset ? this.log.slice(-150) : this.pendingEvents, reset));
   }
   pushLobby() {

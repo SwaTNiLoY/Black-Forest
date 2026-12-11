@@ -29,7 +29,7 @@ export function createGameServer(o: ServerOptions = {}) {
   const httpServer: HttpServer = createServer(app);
   const io = new IOServer(httpServer, { cors: { origin: o.clientOrigin ?? true }, maxHttpBufferSize: 20_000, pingInterval: 10_000, pingTimeout: 8_000 });
   const opts: RoomOptions = {
-    botDelayMs: o.botDelayMs ?? 700, reconnectWindowMs: o.reconnectWindowMs ?? 90_000, minTurnTimerSec: o.minTurnTimerSec ?? 15,
+    botDelayMs: o.botDelayMs ?? 1400, reconnectWindowMs: o.reconnectWindowMs ?? 90_000, minTurnTimerSec: o.minTurnTimerSec ?? 15,
   };
   const store = o.dataDir ? new FileStore(o.dataDir) : new MemoryStore();
   const rooms = new RoomManager({
@@ -114,6 +114,7 @@ export function createGameServer(o: ServerOptions = {}) {
       if (typeof d.action !== 'object' || d.action === null) fail('Malformed action');
       c.room.dispatch(c.memberId, d.id, d.action);
     });
+    on('chat:send', (d) => { const c = ctx(); c.room.chat(c.memberId, d.text); });
     on('ping:time', () => ({ serverTime: Date.now() }));
 
     socket.on('disconnect', () => {

@@ -1,6 +1,6 @@
 # Black Forest
 
-An online multiplayer strategy board game for **2–8 players** with a fog-of-war exploration map.
+An online multiplayer strategy board game for **2–8 players** on the **Black Forest** map: a ring of forest around a lake with a desert island and six 2:1 wood ports, surrounded by fog.
 Collect wood, brick, sheep, wheat and ore; build roads, settlements and cities; trade with players, the bank and ports;
 and sail sea lanes into hidden islands covered by clouds. First to the victory target wins.
 Original code and artwork, inspired by classic resource-trading board games.
@@ -40,7 +40,7 @@ For several server instances you need a shared store and sticky routing (impleme
 | `PUBLIC_URL` | base URL used for invite links |
 | `RECONNECT_WINDOW_SEC` | grace period before a bot plays an offline player's seat (default 90) |
 | `MIN_TURN_TIMER_SEC` | smallest turn timer a host may choose (default 15) |
-| `BOT_DELAY_MS` | think time of bots (default 700) |
+| `BOT_DELAY_MS` | pause before a bot acts (default 1400 ms; dice, robber and discoveries get a longer pause so you can follow) |
 | `ROOM_TTL_MIN` | delete rooms nobody is connected to after this long |
 | `DATA_DIR` | persist rooms as JSON files so games survive restarts (empty = memory only) |
 | `STATIC_DIR` | directory of the built client (default `../client/dist`) |
@@ -49,7 +49,7 @@ For several server instances you need a shared store and sticky routing (impleme
 Roll two dice each turn; hexes showing that number pay out to adjacent settlements (1) and cities (2). Spend resources on:
 road (wood+brick), settlement (wood+brick+sheep+wheat), city (2 wheat+3 ore), development card (sheep+wheat+ore).
 Trade with other players, the bank (4:1) or ports (3:1 / 2:1). A 7 makes players with 8+ cards discard half and moves the robber.
-Longest Road (5+) and Largest Army (3+ knights) are worth 2 points each. **Exploration:** glowing dashed sea lanes lead into the fog —
+Longest Road (5+) and Largest Army (3+ knights) are worth 2 points each. **Exploration:** every cloud hides one hex (land or sea, fixed when the game is created). Build a road or settlement next to a cloud and it lifts, revealing the hex for everyone.
 build both road segments of a lane and the island is revealed to everyone.
 
 ## Architecture
@@ -59,10 +59,9 @@ packages/server   Express + Socket.IO: rooms, lobby, timers, bots, reconnection,
 packages/client   React + Vite SVG client (lobby, board, trading, dev cards, log, sound)
 ```
 * **Server-authoritative.** All state changes go through `applyAction(state, playerId, action, rand)` in the shared engine; the server supplies a CSPRNG (`crypto.randomInt`) for dice, card draws and steals. Clients only send intents.
-* **Fog of war.** The full map exists only in server memory. `getView()` is the only thing sent to a client: revealed tiles plus opaque cloud regions (island tiles padded with decoy sea hexes) and visible sea lanes. Revealing an island is one event delivered to everyone; its terrain/numbers were fixed at game creation.
+* **Fog of war.** The full map exists only in server memory. `getView()` is the only thing sent to a client: revealed tiles plus one opaque cloud per hidden hex (land and sea clouds are identical). Revealing a hex is one event delivered to everyone; its terrain/number were fixed at game creation and never change.
 * **Client legality hints** (`viewLegal*`) are computed from the filtered view and are tested to match the engine exactly; the server still re-validates every action.
-* **Map scaling:** 2–4 players: 19-tile main island + 2 fog islands · 5–6: 30 tiles + 3 · 7–8: 42 tiles (2 deserts) + 4. Bank supply (19/24/30 per resource) and development deck (25/34/43) scale too. Tune in `mapgen.ts` (`presetFor`) and `engine.ts` (`supplyFor`).
-* **Sea lanes:** each hidden island is reached by a 2-edge lane across one strait hex; lane edges are the only roads allowed on open water.
+* **The map:** the visible Black Forest board is fixed (`FOREST_VISIBLE` in `packages/shared/src/mapgen.ts`: 24 forest, 2 pasture, 1 wheat, 1 ore, the desert island and 6 lake ports). The map seed only decides what is hidden in the fog (brick/wheat/ore are plentiful there; the ring itself has no brick). Fog reaches 4 hexes from the desert for 2–4 players (26 clouds), 5 for 5–6 players, 6 for 7–8 players. Bank supply (19/24/30 per resource) and development deck (25/34/43) scale too (`supplyFor`).
 * **Persistence:** `RoomStore` interface (`packages/server/src/store.ts`) – file store included; implement it with Redis/Postgres for multi-instance deployments.
 * **Disconnects:** seat state is kept; after the reconnect window a bot plays; reconnecting with the saved token (localStorage) takes control back. A second tab takes over and the first is kicked.
 
@@ -73,13 +72,17 @@ Server→client: `lobby`, `game` (`{view, connected, botControlled, deadline, se
 
 ## Tests
 ```bash
-npm test             # engine (34) + server over real sockets (7) + client UI/E2E (13)
+npm test             # engine (32) + server over real sockets (9) + client UI/E2E (19)
 npm run typecheck
 ```
 Covered: setup order and distance rule, production (settlement 1 / city 2 / robber block / bank shortage), costs, discards and robber, trades (atomic, validated, single-use), bank/port rates, all development cards and their restrictions, Longest Road (including cuts) and Largest Army, victory target, hidden VP cards, fog (no leakage, reveal consistency, building on revealed land), full 2–8 player games played by bots, lobby/limits, reconnection, duplicate tabs, timers, persistence, and the React UI driven against the real server.
 
+## Interface
+The in-game screen follows the familiar online-Catan layout: ocean-blue stage with the board, log and chat top right, bank stacks, one card per player (avatar with victory points, resource cards, development cards, knights, longest road), your hand and the build/trade/end-turn buttons along the bottom, a turn pill with timer, large dice and a settings/rules/fullscreen/info column top left. All artwork is original vector art drawn for this project. Animations: the robber glides and hops, new pieces pop in and roads draw themselves, rolled numbers pulse, resource cards fly from producing hexes to their owner, clouds lift.
+
 ## Known limitations
 * No special build phase for 5–8 players yet; 8-player balance (bank supply, map size, game length) is reasoned but needs human playtesting.
 * No accounts — guest identity (id + secret token stored in the browser).
-* The UI has been verified with automated tests and rendered board images, not yet on real phones/tablets or with real audio output.
+* The UI has been verified with automated tests and rendered board images, not yet in a real browser, on phones/tablets or with real audio output (no browser was available in the build environment).
+* What lies in the fog is my own mix (the original's hidden contents are unknown to me): about 16–34% sea, the rest land weighted toward brick, wheat, ore and sheep. Revealing a hex gives no bonus card.
 * Docker image is provided but untested in this environment.

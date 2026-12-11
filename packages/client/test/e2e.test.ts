@@ -24,6 +24,10 @@ describe('client store against the real server', () => {
     expect(env.view.config.victoryPoints).toBe(12);
     expect(env.view.you).toBe(store.getState().session!.playerId);
     expect(env.view.current).toBe(env.view.you); // host is first (no shuffle)
+    // chat round-trip
+    expect((await store.sendChat('  hello table ')).ok).toBe(true);
+    await until(() => store.getState().chat.some((m) => m.text === 'hello table'));
+    expect(store.getState().game!.bots[env.view.players.find((p) => p.id !== env.view.you)!.id]).toBe(true);
     // out-of-phase action is rejected and surfaces a toast
     expect(await store.act({ type: 'roll' })).toBe(false);
     // legal spots computed client-side are accepted by the server

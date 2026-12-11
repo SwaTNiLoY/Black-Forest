@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
-import { edgeEnds, hexCenter, hexCorners, hexKey, parseHex, vertexPoint, type FogView, type GameView } from '@bf/shared';
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
+import { edgeEnds, hexCenter, hexCorners, hexKey, vertexPoint, type FogView, type GameView } from '@bf/shared';
 import { ResourceIcon } from '../ui/icons';
-import { BoardDefs, House, NumberToken, Robber, S, TERRAIN_FILL, TerrainArt } from './art';
+import { BoardDefs, Cloud, HexTile, House, NumberToken, Robber, S, Ship } from './art';
 
 export type PickKind = 'vertex' | 'edge' | 'hex';
 export interface Highlights { vertices?: string[]; edges?: string[]; hexes?: string[] }
@@ -12,14 +12,16 @@ export interface BoardProps {
   hl?: Highlights | null;
   pending?: Pending | null;
   pendingColor?: string;
+  /** dice total just rolled: matching number tokens pulse */
+  pulse?: number | null;
   onPick?: (kind: PickKind, id: string) => void;
 }
+export interface BoardHandle { project(t: { vertex?: string; hex?: string }): { x: number; y: number } | null }
 
 const P = (v: string) => vertexPoint(v, S);
 const C = (h: string) => hexCenter(h, S);
 const pts = (list: Array<{ x: number; y: number }>) => list.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-const hash = (s: string) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); };
-
+const hash = (s: string) => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); };
 interface VB { x: number; y: number; w: number; h: number }
 
 function useBounds(view: GameView): VB {
@@ -28,104 +30,90 @@ function useBounds(view: GameView): VB {
     const add = (p: { x: number; y: number }) => { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); };
     view.tiles.forEach((t) => hexCorners(hexKey(t.q, t.r)).forEach((c) => add(P(c))));
     view.fog.forEach((f) => f.hexes.forEach((h) => hexCorners(h).forEach((c) => add(P(c)))));
-    view.lanes.forEach((e) => edgeEnds(e).forEach((v) => add(P(v))));
     if (!isFinite(x0)) return { x: -200, y: -200, w: 400, h: 400 };
-    const pad = S * 1.3;
+    const pad = S * 0.5;
     return { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad };
-  }, [view.tiles, view.fog, view.lanes]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.tiles.length, view.fog.length]);
 }
 
-function Clouds({ fog, fading }: { fog: FogView; fading?: boolean }) {
-  const centers = fog.hexes.map(C);
-  const cx = centers.reduce((a, c) => a + c.x, 0) / centers.length, cy = centers.reduce((a, c) => a + c.y, 0) / centers.length;
-  return (
-    <g className={fading ? 'fog fog-out' : 'fog'} data-fog={fog.id}>
-      <g filter="url(#f-blur)" opacity=".95">
-        {fog.hexes.map((h, i) => { const c = C(h); return <circle key={h} cx={c.x} cy={c.y} r={S * (0.82 + (i % 3) * 0.04)} fill="#d9e2e9" />; })}
-      </g>
-      {fog.hexes.map((h) => {
-        const c = C(h), r = (hash(h) % 7) / 7;
-        return (
-          <g key={h} className="cloud-puff" style={{ animationDelay: `${-(hash(h) % 9)}s` }}>
-            <circle cx={c.x - 16 + r * 8} cy={c.y - 6} r={S * 0.38} fill="url(#g-cloud)" opacity=".95" />
-            <circle cx={c.x + 14} cy={c.y + 8 - r * 6} r={S * 0.33} fill="url(#g-cloud)" opacity=".95" />
-            <circle cx={c.x - 4} cy={c.y + 16} r={S * 0.3} fill="#eef3f7" opacity=".9" />
-          </g>
-        );
-      })}
-      <text x={cx} y={cy + 12} textAnchor="middle" fontSize="38" fontWeight="800" fontFamily="Georgia, serif" fill="#6f8798" opacity=".75">?</text>
-    </g>
-  );
-}
-
-export function Board({ view, colors, hl, pending, pendingColor = '#fff', onPick }: BoardProps) {
+export const Board = forwardRef<BoardHandle, BoardProps>(function Board({ view, colors, hl, pending, pendingColor = '#fff', pulse, onPick }, ref) {
   const home = useBounds(view);
   const [vb, setVb] = useState<VB>(home);
   const touched = useRef(false);
   useEffect(() => { if (!touched.current) setVb(home); }, [home]);
   const svgRef = useRef<SVGSVGElement>(null);
 
-  // --- reveal animations (tiles fade in, clouds lift)
-  const seen = useRef<Set<string> | null>(null);
+  useImperativeHandle(ref, () => ({
+    project: (t) => {
+      const svg = svgRef.current, m = svg?.getScreenCTM?.();
+      if (!svg || !m) return null;
+      const p = t.vertex ? P(t.vertex) : t.hex ? C(t.hex) : null; if (!p) return null;
+      const pt = svg.createSVGPoint(); pt.x = p.x; pt.y = p.y; const r = pt.matrixTransform(m);
+      return { x: r.x, y: r.y };
+    },
+  }));
+
+  // ---- one-shot animations: new tiles fade in, fog lifts, new pieces pop / draw
+  const now = Date.now();
+  const seen = useRef<{ tiles: Set<string>; pieces: Set<string> } | null>(null);
   const flash = useRef(new Map<string, number>());
   const prevFog = useRef<FogView[]>(view.fog);
   const ghosts = useRef(new Map<string, { fog: FogView; until: number }>());
+  const prevRobber = useRef(view.robber);
   const [, force] = useState(0);
-  const now = Date.now();
-  if (seen.current) for (const t of view.tiles) { const k = hexKey(t.q, t.r); if (!seen.current.has(k)) flash.current.set(k, now + 2200); }
-  for (const f of prevFog.current) if (!view.fog.some((x) => x.id === f.id) && !ghosts.current.has(f.id)) ghosts.current.set(f.id, { fog: f, until: now + 1800 });
+  const pieceKeys = [
+    ...view.players.flatMap((p) => p.roads.map((e) => `r:${e}`)),
+    ...view.players.flatMap((p) => [...p.settlements.map((v) => `s:${v}`), ...p.cities.map((v) => `c:${v}`)]),
+  ];
+  if (seen.current) {
+    for (const t of view.tiles) { const k = hexKey(t.q, t.r); if (!seen.current.tiles.has(k)) flash.current.set(k, now + 2200); }
+    for (const k of pieceKeys) if (!seen.current.pieces.has(k)) flash.current.set(k, now + 1600);
+  }
+  for (const f of prevFog.current) if (!view.fog.some((x) => x.id === f.id) && !ghosts.current.has(f.id)) ghosts.current.set(f.id, { fog: f, until: now + 1900 });
+  const hopUntil = useRef(0);
+  if (prevRobber.current !== view.robber) { hopUntil.current = now + 1000; prevRobber.current = view.robber; }
+  const hopping = hopUntil.current > now;
   useEffect(() => {
-    seen.current = new Set(view.tiles.map((t) => hexKey(t.q, t.r)));
+    seen.current = { tiles: new Set(view.tiles.map((t) => hexKey(t.q, t.r))), pieces: new Set(pieceKeys) };
     prevFog.current = view.fog;
-    if (ghosts.current.size) { const id = setTimeout(() => { ghosts.current.clear(); force((n) => n + 1); }, 1900); return () => clearTimeout(id); }
-  }, [view.tiles, view.fog]);
+    if (ghosts.current.size) { const id = setTimeout(() => { ghosts.current.clear(); force((n) => n + 1); }, 2000); return () => clearTimeout(id); }
+  });
+  const isFresh = (k: string) => (flash.current.get(k) ?? 0) > now;
 
-  // --- geometry derived from the view
-  const landVerts = useMemo(() => new Set(view.tiles.flatMap((t) => hexCorners(hexKey(t.q, t.r)))), [view.tiles]);
+  // ---- geometry
   const ports = useMemo(() => view.ports.map((p) => {
     const [a, b] = edgeEnds(p.edge).map(P) as [{ x: number; y: number }, { x: number; y: number }];
     const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
     let best = { x: m.x, y: m.y + 1 }, bd = Infinity;
     for (const t of view.tiles) { const c = C(hexKey(t.q, t.r)); const d = (c.x - m.x) ** 2 + (c.y - m.y) ** 2; if (d < bd) { bd = d; best = c; } }
     const dx = m.x - best.x, dy = m.y - best.y, len = Math.hypot(dx, dy) || 1;
-    return { p, a, b, badge: { x: m.x + (dx / len) * S * 0.7, y: m.y + (dy / len) * S * 0.7 } };
+    return { p, a, b, ship: { x: m.x + (dx / len) * S * 0.78, y: m.y + (dy / len) * S * 0.78 } };
   }), [view.ports, view.tiles]);
-  const fogLane = useMemo(() => new Set(view.fog.flatMap((f) => f.bridgeEdges)), [view.fog]);
-  const questionMarks = useMemo(() => view.fog.map((f) => {
-    const [e1, e2] = f.bridgeEdges.map(edgeEnds) as [[string, string], [string, string]];
-    const mid = e1.find((v) => e2.includes(v));
-    const end = [...e1, ...e2].find((v) => v !== mid && !landVerts.has(v));
-    return end ? { id: f.id, at: P(end) } : null;
-  }).filter(Boolean) as Array<{ id: string; at: { x: number; y: number } }>, [view.fog, landVerts]);
 
-  // --- pan / zoom
+  // ---- pan / zoom (wheel, drag, pinch)
   const dragged = useRef(false);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<{ vb: VB; x: number; y: number; dist: number } | null>(null);
   const scaleOf = () => { const r = svgRef.current?.getBoundingClientRect(); return r && r.width ? Math.min(r.width / vb.w, r.height / vb.h) : 1; };
+  const clampW = (w: number) => Math.min(home.w * 1.5, Math.max(home.w / 5, w));
   const zoomAt = (factor: number, cx?: number, cy?: number) => {
     touched.current = true;
-    setVb((v) => {
-      const nw = Math.min(home.w * 1.6, Math.max(home.w / 5, v.w * factor)), k = nw / v.w;
-      const px = cx ?? v.x + v.w / 2, py = cy ?? v.y + v.h / 2;
-      return { x: px - (px - v.x) * k, y: py - (py - v.y) * k, w: nw, h: v.h * k };
-    });
+    setVb((v) => { const nw = clampW(v.w * factor), k = nw / v.w; const px = cx ?? v.x + v.w / 2, py = cy ?? v.y + v.h / 2; return { x: px - (px - v.x) * k, y: py - (py - v.y) * k, w: nw, h: v.h * k }; });
   };
-  const toSvg = (clientX: number, clientY: number) => {
-    const svg = svgRef.current; const m = svg?.getScreenCTM?.();
+  const toSvg = (cx: number, cy: number) => {
+    const svg = svgRef.current, m = svg?.getScreenCTM?.();
     if (!svg || !m) return { x: vb.x + vb.w / 2, y: vb.y + vb.h / 2 };
-    const pt = svg.createSVGPoint(); pt.x = clientX; pt.y = clientY;
-    const r = pt.matrixTransform(m.inverse()); return { x: r.x, y: r.y };
+    const pt = svg.createSVGPoint(); pt.x = cx; pt.y = cy; const r = pt.matrixTransform(m.inverse()); return { x: r.x, y: r.y };
   };
   useEffect(() => {
     const el = svgRef.current; if (!el) return;
-    const onWheel = (e: WheelEvent) => { e.preventDefault(); const p = toSvg(e.clientX, e.clientY); zoomAt(e.deltaY > 0 ? 1.12 : 1 / 1.12, p.x, p.y); };
+    const onWheel = (e: WheelEvent) => { e.preventDefault(); const p = toSvg(e.clientX, e.clientY); zoomAt(e.deltaY > 0 ? 1.1 : 1 / 1.1, p.x, p.y); };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   });
   const down = (e: RPointerEvent) => {
-    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    dragged.current = false;
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); dragged.current = false;
     const arr = [...pointers.current.values()];
     gesture.current = { vb, x: arr[0]!.x, y: arr[0]!.y, dist: arr.length > 1 ? Math.hypot(arr[0]!.x - arr[1]!.x, arr[0]!.y - arr[1]!.y) : 0 };
   };
@@ -137,8 +125,7 @@ export function Board({ view, colors, hl, pending, pendingColor = '#fff', onPick
       const d = Math.hypot(arr[0]!.x - arr[1]!.x, arr[0]!.y - arr[1]!.y);
       if (g.dist > 0) {
         dragged.current = true; touched.current = true;
-        const k = g.dist / d, mid = toSvg((arr[0]!.x + arr[1]!.x) / 2, (arr[0]!.y + arr[1]!.y) / 2);
-        const nw = Math.min(home.w * 1.6, Math.max(home.w / 5, g.vb.w * k)), f = nw / g.vb.w;
+        const mid = toSvg((arr[0]!.x + arr[1]!.x) / 2, (arr[0]!.y + arr[1]!.y) / 2), nw = clampW(g.vb.w * (g.dist / d)), f = nw / g.vb.w;
         setVb({ x: mid.x - (mid.x - g.vb.x) * f, y: mid.y - (mid.y - g.vb.y) * f, w: nw, h: g.vb.h * f });
       }
       return;
@@ -146,100 +133,98 @@ export function Board({ view, colors, hl, pending, pendingColor = '#fff', onPick
     const dx = e.clientX - g.x, dy = e.clientY - g.y;
     if (!dragged.current && Math.hypot(dx, dy) < 5) return;
     dragged.current = true; touched.current = true;
-    const sc = scaleOf();
-    setVb({ ...g.vb, x: g.vb.x - dx / sc, y: g.vb.y - dy / sc });
+    const sc = scaleOf(); setVb({ ...g.vb, x: g.vb.x - dx / sc, y: g.vb.y - dy / sc });
   };
   const up = (e: RPointerEvent) => { pointers.current.delete(e.pointerId); if (!pointers.current.size) gesture.current = null; };
   const swallowClick = (e: React.MouseEvent) => { if (dragged.current) { e.stopPropagation(); dragged.current = false; } };
 
   const pick = (k: PickKind, id: string) => () => onPick?.(k, id);
-  const bigW = home.w * 4, bigH = home.h * 4, bx = home.x - home.w * 1.5, by = home.y - home.h * 1.5;
-  const roadLine = (e: string) => { const [a, b] = edgeEnds(e).map(P) as [{ x: number; y: number }, { x: number; y: number }]; const sh = 0.14;
-    return { x1: a.x + (b.x - a.x) * sh, y1: a.y + (b.y - a.y) * sh, x2: b.x - (b.x - a.x) * sh, y2: b.y - (b.y - a.y) * sh }; };
+  const big = { x: home.x - home.w, y: home.y - home.h, w: home.w * 3, h: home.h * 3 };
+  const roadLine = (e: string) => {
+    const [a, b] = edgeEnds(e).map(P) as [{ x: number; y: number }, { x: number; y: number }]; const sh = 0.12;
+    return { x1: a.x + (b.x - a.x) * sh, y1: a.y + (b.y - a.y) * sh, x2: b.x - (b.x - a.x) * sh, y2: b.y - (b.y - a.y) * sh };
+  };
+  const rob = C(view.robber);
+  const relCorners = (k: string, scale = 1) => { const c = C(k); return hexCorners(k).map((v) => { const p = P(v); return { x: (p.x - c.x) * scale, y: (p.y - c.y) * scale }; }); };
 
   return (
     <div className="board-wrap">
       <svg ref={svgRef} className="board-svg" viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} role="img" aria-label="Black Forest game board"
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onClickCapture={swallowClick}>
         <BoardDefs />
-        <rect x={bx} y={by} width={bigW} height={bigH} fill="url(#g-ocean)" />
-        <rect x={bx} y={by} width={bigW} height={bigH} fill="url(#p-waves)" />
+        <rect x={big.x} y={big.y} width={big.w} height={big.h} fill="url(#g-ocean)" />
 
-        {/* beaches */}
-        <g filter="url(#f-land)">
-          {view.tiles.map((t) => { const k = hexKey(t.q, t.r), c = C(k); const cs = hexCorners(k).map((v) => { const p = P(v); return { x: c.x + (p.x - c.x) * 1.08, y: c.y + (p.y - c.y) * 1.08 }; });
-            return <polygon key={k} points={pts(cs)} fill="#ead9a0" stroke="#ead9a0" strokeWidth="4" strokeLinejoin="round" />; })}
+        {/* shallow-water glow and beach */}
+        <g filter="url(#f-blur4)" opacity=".75">
+          {view.tiles.map((t) => { const k = hexKey(t.q, t.r), c = C(k); return <polygon key={k} transform={`translate(${c.x} ${c.y})`} points={pts(relCorners(k, 1.3))} fill="#9bd5f5" />; })}
         </g>
+        {view.tiles.map((t) => { const k = hexKey(t.q, t.r), c = C(k); return <polygon key={`b${k}`} transform={`translate(${c.x} ${c.y})`} points={pts(relCorners(k, 1.1))} fill="#e9d6a0" stroke="#e9d6a0" strokeWidth="3" strokeLinejoin="round" />; })}
 
         {/* terrain */}
         {view.tiles.map((t) => {
-          const k = hexKey(t.q, t.r), c = C(k);
-          const rel = hexCorners(k).map((v) => { const p = P(v); return { x: p.x - c.x, y: p.y - c.y }; });
-          const fresh = (flash.current.get(k) ?? 0) > now;
+          const k = hexKey(t.q, t.r), c = C(k), fresh = isFresh(k), rolled = pulse != null && t.number === pulse;
           return (
             <g key={k} transform={`translate(${c.x.toFixed(1)} ${c.y.toFixed(1)})`} data-hex={k} data-terrain={t.terrain}>
               <g className={fresh ? 'tile-in' : undefined}>
-                <polygon points={pts(rel)} fill={TERRAIN_FILL[t.terrain]} stroke="#0b2214" strokeOpacity=".55" strokeWidth="1.6" strokeLinejoin="round" />
-                <TerrainArt terrain={t.terrain} q={t.q} r={t.r} />
-                {t.number && <g opacity={view.robber === k ? 0.45 : 1}><NumberToken n={t.number} /></g>}
+                <HexTile terrain={t.terrain} rel={relCorners(k)} q={t.q} r={t.r} />
+                {rolled && <polygon points={pts(relCorners(k, 0.96))} className="hex-rolled" />}
+                {t.number && <g opacity={view.robber === k ? 0.4 : 1} transform="translate(0 6)"><NumberToken n={t.number} hot={rolled} /></g>}
               </g>
             </g>
           );
         })}
 
-        {/* ports */}
-        {ports.map(({ p, a, b, badge }) => (
+        {/* ports: ship + wooden docks to the two shore vertices */}
+        {ports.map(({ p, a, b, ship }) => (
           <g key={p.id} data-port={p.type}>
-            <path d={`M${a.x} ${a.y}L${badge.x} ${badge.y}L${b.x} ${b.y}`} stroke="#8a5f2c" strokeWidth="3.2" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-            <circle cx={badge.x} cy={badge.y} r="17" fill="#17415e" stroke="#e7c36a" strokeWidth="2" filter="url(#f-land)" />
-            {p.type === 'generic'
-              ? <text x={badge.x} y={badge.y + 5} textAnchor="middle" fontSize="13" fontWeight="800" fill="#f4e7bf" fontFamily="Georgia, serif">3:1</text>
-              : <><g transform={`translate(${badge.x - 9} ${badge.y - 14})`}><ResourceIcon r={p.type} size={18} /></g><text x={badge.x} y={badge.y + 12} textAnchor="middle" fontSize="10" fontWeight="800" fill="#f4e7bf">2:1</text></>}
+            <g stroke="#c98a37" strokeWidth="8" strokeLinecap="butt" fill="none" strokeDasharray="4 2.2">
+              <line x1={a.x} y1={a.y} x2={ship.x + (a.x - ship.x) * 0.25} y2={ship.y + (a.y - ship.y) * 0.25} />
+              <line x1={b.x} y1={b.y} x2={ship.x + (b.x - ship.x) * 0.25} y2={ship.y + (b.y - ship.y) * 0.25} />
+            </g>
+            <g transform={`translate(${ship.x} ${ship.y}) scale(1.05)`} className="ship">
+              <Ship label={p.type === 'generic' ? '3:1' : '2:1'}>
+                {p.type !== 'generic' && <g transform="translate(0 0) scale(.72)"><ResourceIconSvg r={p.type} /></g>}
+              </Ship>
+            </g>
           </g>
         ))}
 
-        {/* fog of war */}
-        {[...ghosts.current.values()].filter((g) => g.until > now).map((g) => <Clouds key={`ghost-${g.fog.id}`} fog={g.fog} fading />)}
-        {view.fog.map((f) => <Clouds key={f.id} fog={f} />)}
-
-        {/* sea lanes */}
-        {view.lanes.map((e) => {
-          const [a, b] = edgeEnds(e).map(P) as [{ x: number; y: number }, { x: number; y: number }];
-          const hidden = fogLane.has(e);
-          return <line key={e} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={hidden ? 'lane lane-hidden' : 'lane'} data-lane={e} />;
-        })}
-        {questionMarks.map((q) => (
-          <g key={q.id} transform={`translate(${q.at.x} ${q.at.y})`} className="lane-q" filter="url(#f-glow)">
-            <circle r="11" fill="#0f3a57" stroke="#bfe9ff" strokeWidth="2" /><text y="5" textAnchor="middle" fontSize="15" fontWeight="800" fill="#e6f6ff">?</text>
-          </g>
+        {/* fog of war: one cloud per hidden hex (land and sea look identical) */}
+        {[...ghosts.current.values()].filter((g) => g.until > now).map((g) => (
+          <g key={`ghost-${g.fog.id}`} className="fog-out" transform={`translate(${C(g.fog.hexes[0]!).x} ${C(g.fog.hexes[0]!).y})`}><Cloud seed={hash(g.fog.hexes[0]!)} /></g>
         ))}
+        {view.fog.map((f) => { const h = f.hexes[0]!, c = C(h); return (
+          <g key={f.id} data-fog={f.id} transform={`translate(${c.x} ${c.y})`}><g className="cloud-bob" style={{ animationDelay: `${-(hash(h) % 7)}s` }}><Cloud seed={hash(h)} /></g></g>
+        ); })}
 
         {/* roads */}
-        {view.players.flatMap((pl) => pl.roads.map((e) => { const l = roadLine(e); return (
-          <g key={e} data-road={e} data-owner={pl.id}>
-            <line {...l} stroke="#10131a" strokeWidth="11" strokeLinecap="round" />
-            <line {...l} stroke={colors[pl.id]} strokeWidth="6.5" strokeLinecap="round" />
+        {view.players.flatMap((pl) => pl.roads.map((e) => { const l = roadLine(e), k = `r:${e}`; return (
+          <g key={e} data-road={e} data-owner={pl.id} className={isFresh(k) ? 'road-in' : undefined}>
+            <line {...l} pathLength={1} stroke="#14161c" strokeWidth="12" strokeLinecap="round" />
+            <line {...l} pathLength={1} stroke={colors[pl.id]} strokeWidth="7.5" strokeLinecap="round" />
+            <line {...l} pathLength={1} stroke="#fff" strokeOpacity=".28" strokeWidth="2" strokeLinecap="round" transform="translate(0 -1.5)" />
           </g>); }))}
 
         {/* buildings */}
         {view.players.flatMap((pl) => [
-          ...pl.settlements.map((v) => ({ v, city: false, id: pl.id })),
-          ...pl.cities.map((v) => ({ v, city: true, id: pl.id })),
+          ...pl.settlements.map((v) => ({ v, city: false, id: pl.id })), ...pl.cities.map((v) => ({ v, city: true, id: pl.id })),
         ]).map(({ v, city, id }) => { const p = P(v); return (
           <g key={`b${v}`} transform={`translate(${p.x} ${p.y})`} data-building={city ? 'city' : 'settlement'} data-owner={id}>
-            <House color={colors[id]!} city={city} />
+            <g className={isFresh(`${city ? 'c' : 's'}:${v}`) ? 'pop-in' : undefined}><House color={colors[id]!} city={city} /></g>
           </g>); })}
 
-        {/* robber */}
-        {(() => { const c = C(view.robber); return <g transform={`translate(${c.x} ${c.y - 6})`} data-robber={view.robber}><Robber /></g>; })()}
+        {/* robber glides to its new hex with a little hop */}
+        <g className="robber-pos" data-robber={view.robber} transform={`translate(${rob.x - 27} ${rob.y + 14})`} style={{ transform: `translate(${rob.x - 27}px, ${rob.y + 14}px)` }}>
+          <g className={hopping ? 'robber-hop' : undefined} key={view.robber}><Robber /></g>
+        </g>
 
         {/* interaction layers */}
-        {hl?.hexes?.map((h) => { const c = C(h); const rel = hexCorners(h).map((v) => { const p = P(v); return { x: p.x - c.x, y: p.y - c.y }; });
-          return <g key={h} transform={`translate(${c.x} ${c.y})`} className="hl-hex" data-pick="hex" data-id={h} onClick={pick('hex', h)}><polygon points={pts(rel)} /></g>; })}
+        {hl?.hexes?.map((h) => { const c = C(h); return (
+          <g key={h} transform={`translate(${c.x} ${c.y})`} className="hl-hex" data-pick="hex" data-id={h} onClick={pick('hex', h)}><polygon points={pts(relCorners(h, 0.97))} /></g>); })}
         {hl?.edges?.map((e) => { const l = roadLine(e); return (
           <g key={e} className="hl-edge" data-pick="edge" data-id={e} onClick={pick('edge', e)}>
-            <line {...l} className="hl-edge-line" strokeWidth="7" strokeLinecap="round" />
-            <line {...l} stroke="transparent" strokeWidth="26" strokeLinecap="round" />
+            <line {...l} className="hl-edge-line" strokeWidth="9" strokeLinecap="round" />
+            <line {...l} stroke="transparent" strokeWidth="28" strokeLinecap="round" />
           </g>); })}
         {hl?.vertices?.map((v) => { const p = P(v); return (
           <g key={v} transform={`translate(${p.x} ${p.y})`} className="hl-vertex" data-pick="vertex" data-id={v} onClick={pick('vertex', v)}>
@@ -247,9 +232,9 @@ export function Board({ view, colors, hl, pending, pendingColor = '#fff', onPick
           </g>); })}
 
         {/* placement preview */}
-        {pending?.kind === 'road' && (() => { const l = roadLine(pending.id); return <g opacity=".75" pointerEvents="none"><line {...l} stroke="#10131a" strokeWidth="11" strokeLinecap="round" /><line {...l} stroke={pendingColor} strokeWidth="6.5" strokeLinecap="round" /></g>; })()}
-        {(pending?.kind === 'settlement' || pending?.kind === 'city') && (() => { const p = P(pending.id); return <g transform={`translate(${p.x} ${p.y})`} pointerEvents="none"><House color={pendingColor} city={pending.kind === 'city'} ghost /></g>; })()}
-        {pending?.kind === 'robber' && (() => { const c = C(pending.id); return <g transform={`translate(${c.x} ${c.y - 6})`} opacity=".7" pointerEvents="none"><Robber /></g>; })()}
+        {pending?.kind === 'road' && (() => { const l = roadLine(pending.id); return <g opacity=".8" pointerEvents="none"><line {...l} stroke="#14161c" strokeWidth="12" strokeLinecap="round" /><line {...l} stroke={pendingColor} strokeWidth="7.5" strokeLinecap="round" /></g>; })()}
+        {(pending?.kind === 'settlement' || pending?.kind === 'city') && (() => { const p = P(pending.id); return <g transform={`translate(${p.x} ${p.y})`} pointerEvents="none" className="ghost-bob"><House color={pendingColor} city={pending.kind === 'city'} ghost /></g>; })()}
+        {pending?.kind === 'robber' && (() => { const c = C(pending.id); return <g transform={`translate(${c.x - 27} ${c.y + 14})`} opacity=".7" pointerEvents="none"><Robber /></g>; })()}
       </svg>
       <div className="zoom-ctl">
         <button aria-label="Zoom in" onClick={() => zoomAt(1 / 1.25)}>+</button>
@@ -258,5 +243,16 @@ export function Board({ view, colors, hl, pending, pendingColor = '#fff', onPick
       </div>
     </div>
   );
+});
+
+/** resource icon as raw svg group (for use inside the board svg) */
+function ResourceIconSvg({ r }: { r: 'wood' | 'brick' | 'sheep' | 'wheat' | 'ore' }) {
+  const paths: Record<string, JSX.Element> = {
+    wood: <g><path d="M12 1l7 9h-4l5 7H4l5-7H5z" fill="#6b2d2d" /><rect x="11" y="17" width="2" height="5" fill="#6b2d2d" /></g>,
+    brick: <g><rect x="3" y="6" width="18" height="12" fill="#7a2f2f" /><path d="M3 12h18M9 6v6M15 12v6" stroke="#fff" strokeWidth="1.4" /></g>,
+    sheep: <g fill="#7a2f2f"><circle cx="9" cy="11" r="5" /><circle cx="15" cy="11" r="5" /><circle cx="19" cy="13" r="3" /></g>,
+    wheat: <g fill="#7a2f2f"><path d="M12 22V6" stroke="#7a2f2f" strokeWidth="2" /><ellipse cx="12" cy="6" rx="2.6" ry="4" /><ellipse cx="8" cy="12" rx="2.4" ry="3.6" /><ellipse cx="16" cy="12" rx="2.4" ry="3.6" /></g>,
+    ore: <path d="M3 18l5-11 4 5 3-7 6 13z" fill="#7a2f2f" />,
+  };
+  return paths[r]!;
 }
-export { parseHex };

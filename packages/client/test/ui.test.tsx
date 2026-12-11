@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import {
-  applyAction, chooseBotAction, createGame, getView, mulberry32, viewLegalRoads, viewLegalSettlements,
+  applyAction, chooseBotAction, createGame, getView, hexCorners, hexEdgeKey, hexKey, mulberry32, viewLegalRoads, viewLegalSettlements,
   type GameEnvelope, type GameEvent, type GameState, type LobbyView,
 } from '@bf/shared';
 import { Board } from '../src/board/Board';
 import { GameScreen } from '../src/game/GameScreen';
+import { ChatPanel, LogPanel } from '../src/game/Panels';
 import { TradeModal, VictoryModal } from '../src/game/Modals';
 import { Lobby } from '../src/screens/Lobby';
 import { store } from '../src/store';
@@ -16,7 +17,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const players = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `Player${i}` }));
 const game = (n = 3, seed = 4): GameState => createGame({ id: 'ui', players: players(n), mapSeed: seed, shufflePlayers: false });
 const envOf = (s: GameState, you = s.current): GameEnvelope => ({
-  view: getView(s, you), connected: Object.fromEntries(s.players.map((p) => [p.id, true])), botControlled: {}, deadline: null, serverTime: Date.now(), events: [], reset: true,
+  view: getView(s, you), connected: Object.fromEntries(s.players.map((p) => [p.id, true])), botControlled: {}, bots: {}, deadline: null, serverTime: Date.now(), events: [], reset: true,
 });
 const colorsOf = (s: GameState) => Object.fromEntries(s.players.map((p) => [p.id, COLOR_HEX[p.color]]));
 function toMain(s: GameState) {
@@ -26,16 +27,18 @@ function toMain(s: GameState) {
 }
 
 describe('Board', () => {
-  it('draws only revealed land, covers hidden islands in fog and never exposes hidden terrain', () => {
+  it('draws only revealed land, covers every hidden hex in identical fog and never exposes hidden terrain', () => {
     const s = game(4, 5);
     const { container } = render(<Board view={getView(s, 'p0')} colors={colorsOf(s)} />);
-    const tiles = container.querySelectorAll('[data-hex]');
-    expect(tiles.length).toBe(s.map.tiles.filter((t) => t.island === 'main').length);
-    expect(container.querySelectorAll('[data-fog]').length).toBe(2);
-    expect(container.querySelectorAll('[data-lane]').length).toBe(4);
-    const hiddenKeys = s.map.tiles.filter((t) => t.island.startsWith('i')).map((t) => `${t.q},${t.r}`);
+    expect(container.querySelectorAll('[data-hex]').length).toBe(29); // the exact Black Forest ring
+    expect(container.querySelectorAll('[data-fog]').length).toBe(26);
+    expect(container.querySelectorAll('[data-port]').length).toBe(6);
+    const hiddenKeys = s.map.tiles.filter((t) => t.island !== 'main').map((t) => `${t.q},${t.r}`);
     for (const k of hiddenKeys) expect(container.querySelector(`[data-hex="${k}"]`)).toBeNull();
-    expect(container.innerHTML).not.toContain('data-terrain="sea"');
+    // clouds over land and sea are drawn identically (same markup shape), so nothing leaks
+    const sig = (el: Element) => el.querySelectorAll('path').length;
+    expect(new Set([...container.querySelectorAll('[data-fog]')].map(sig)).size).toBe(1);
+    expect(container.querySelector('[data-robber="0,0"]')).not.toBeNull();
   });
 
   it('shows highlights exactly where placement is legal and reports clicks', () => {
@@ -50,16 +53,34 @@ describe('Board', () => {
     expect(onPick).toHaveBeenCalledWith('vertex', spots[3]!.getAttribute('data-id'));
   });
 
-  it('lifts the fog and shows the island once its sea lane is built', () => {
-    let s = toMain(game(3, 5));
-    const isl = s.map.islands.find((i) => i.hidden)!;
-    const before = render(<Board view={getView(s, 'p0')} colors={colorsOf(s)} />);
-    expect(before.container.querySelector(`[data-fog="${isl.id}"]`)).not.toBeNull();
-    before.unmount();
-    s = { ...s, revealed: [isl.id] };
-    const { container } = render(<Board view={getView(s, 'p0')} colors={colorsOf(s)} />);
-    expect(container.querySelector(`[data-fog="${isl.id}"]`)).toBeNull();
-    for (const t of s.map.tiles.filter((t) => t.island === isl.id)) expect(container.querySelector(`[data-hex="${t.q},${t.r}"]`)).not.toBeNull();
+  it('lifts a cloud and shows the hex when it is revealed; the lifted cloud lingers briefly to animate', () => {
+    const s = toMain(game(3, 5));
+    const target = s.map.tiles.find((t) => t.q === 3 && t.r === -4 && t.island !== 'main')!;
+    const a = render(<Board view={getView(s, 'p0')} colors={colorsOf(s)} />);
+    expect(a.container.querySelector(`[data-fog="${target.island}"]`)).not.toBeNull();
+    a.rerender(<Board view={getView({ ...s, revealed: [target.island] }, 'p0')} colors={colorsOf(s)} />);
+    expect(a.container.querySelector(`[data-fog="${target.island}"]`)).toBeNull();
+    expect(a.container.querySelectorAll('.fog-out').length).toBe(1); // cloud fading out
+    if (target.terrain !== 'sea') expect(a.container.querySelector(`[data-hex="3,-4"]`)).not.toBeNull();
+  });
+
+  it('animates: robber glides (position changes via transform), new pieces pop and roads draw, rolled numbers pulse', () => {
+    let s = toMain(game(3, 4));
+    const a = render(<Board view={getView(s, 'p0')} colors={colorsOf(s)} />);
+    const robberAt = () => a.container.querySelector('.robber-pos')!.getAttribute('transform');
+    const before = robberAt();
+    expect(a.container.querySelector('.pop-in')).toBeNull(); expect(a.container.querySelector('.road-in')).toBeNull();
+    expect(a.container.querySelector('.robber-hop')).toBeNull();
+    const dest = s.map.tiles.find((t) => t.island === 'main' && `${t.q},${t.r}` !== s.robber)!;
+    const edge = hexEdgeKey(hexKey(dest.q, dest.r), 0), vtx = hexCorners(hexKey(dest.q, dest.r))[2]!;
+    s = { ...s, robber: hexKey(dest.q, dest.r), players: s.players.map((p, i) => (i === 0 ? { ...p, roads: [...p.roads, edge], cities: [...p.cities, vtx] } : p)) };
+    a.rerender(<Board view={getView(s, 'p0')} colors={colorsOf(s)} pulse={dest.number} />);
+    expect(robberAt()).not.toBe(before);
+    expect(a.container.querySelector('.robber-hop')).not.toBeNull();
+    expect(a.container.querySelector('.road-in')).not.toBeNull();
+    expect(a.container.querySelector('.pop-in')).not.toBeNull();
+    expect(a.container.querySelectorAll('.token-hot').length).toBeGreaterThan(0);
+    expect(a.container.querySelectorAll('.hex-rolled').length).toBeGreaterThan(0);
   });
 });
 
@@ -68,7 +89,7 @@ describe('GameScreen', () => {
     const act = vi.spyOn(store, 'act').mockResolvedValue(true);
     const s = game(3, 4);
     const { container } = render(<GameScreen env={envOf(s, 'p0')} hostId="p0" />);
-    expect(screen.getByText('Your turn')).toBeTruthy();
+    expect(screen.getByText('Place Settlement')).toBeTruthy();
     const spot = container.querySelectorAll('[data-pick="vertex"]')[5]!;
     fireEvent.click(spot);
     expect(screen.getByText(/Build settlement here/)).toBeTruthy();
@@ -79,7 +100,7 @@ describe('GameScreen', () => {
   it('does not let you act on someone else’s turn', () => {
     const s = game(3, 4);
     const { container } = render(<GameScreen env={envOf(s, 'p1')} hostId="p0" />);
-    expect(screen.getByText("Player0's turn")).toBeTruthy();
+    expect(screen.getByText('Player0 is placing a settlement')).toBeTruthy();
     expect(container.querySelectorAll('[data-pick]').length).toBe(0);
   });
 
@@ -194,5 +215,70 @@ describe('event log formatting', () => {
     expect(e({ type: 'islandRevealed', by: 'a', island: 'i1' })).toContain('discovered');
     expect(e({ type: 'buyDevCard', player: 'a' })).toBe('Na bought a development card');
     expect(e({ type: 'produce', sum: 0, gains: {}, shortage: [] })).toBeNull();
+  });
+});
+
+describe('Colonist-style HUD', () => {
+  it('shows bank stacks, opponent cards with counts and the own card with hidden points', () => {
+    let s = toMain(game(3, 4));
+    s = { ...s, players: s.players.map((p) => (p.id === 'p0' ? { ...p, devCards: [{ type: 'victoryPoint' as const, boughtTurn: 0 }], settlements: ['1,1'] } : p.id === 'p1' ? { ...p, resources: { wood: 2, brick: 0, sheep: 1, wheat: 0, ore: 0 }, playedKnights: 2 } : p)) };
+    const { container } = render(<GameScreen env={envOf(s, 'p0')} hostId="p0" />);
+    expect(container.querySelectorAll('.pn.bank .cardface').length).toBe(6); // 5 resources + dev deck
+    const opp = container.querySelector('[data-player="p1"]')!;
+    expect(opp.textContent).toContain('3'); // 3 resource cards, hand contents hidden
+    expect(opp.querySelectorAll('[data-card]').length).toBe(0);
+    const mine = container.querySelector('[data-player="p0"]')!;
+    expect(mine.querySelector('.ribbon')!.textContent).toMatch(/\d+ \(\d+\)/); // public (with hidden VP)
+    expect(container.querySelector('[data-dev="victoryPoint"]')).not.toBeNull();
+  });
+  it('lets only ready dev cards be played, and not twice in a turn', () => {
+    const act = vi.spyOn(store, 'act').mockResolvedValue(true);
+    let s = toMain(game(3, 4)); s = { ...s, step: 'main', turnNumber: 5, players: s.players.map((p) => (p.id === s.current ? { ...p, devCards: [{ type: 'monopoly' as const, boughtTurn: 2 }, { type: 'knight' as const, boughtTurn: 5 }] } : p)) };
+    const { container, rerender } = render(<GameScreen env={envOf(s)} hostId="p0" />);
+    expect((container.querySelector('[data-dev="knight"]') as HTMLButtonElement).disabled).toBe(true); // bought this turn
+    const mono = container.querySelector('[data-dev="monopoly"]') as HTMLButtonElement;
+    expect(mono.disabled).toBe(false); fireEvent.click(mono);
+    expect(screen.getByText(/Monopoly: choose a resource/)).toBeTruthy();
+    cleanup(); s = { ...s, devPlayedThisTurn: true };
+    const b = render(<GameScreen env={envOf(s)} hostId="p0" />);
+    expect((b.container.querySelector('[data-dev="monopoly"]') as HTMLButtonElement).disabled).toBe(true);
+    void act; void rerender;
+  });
+  it('renders the log with names, dice and card icons, separating turns', () => {
+    const s = game(3, 4);
+    const env = envOf(s, 'p0');
+    const log = [
+      { seq: 1, t: 0, ev: { type: 'roll', player: 'p1', dice: [4, 3], sum: 7 } },
+      { seq: 2, t: 0, ev: { type: 'produce', sum: 8, gains: { p2: { wood: 2, brick: 0, sheep: 1, wheat: 0, ore: 0 } }, shortage: [], sources: [] } },
+      { seq: 3, t: 0, ev: { type: 'bankTrade', player: 'p1', give: 'wood', get: 'ore', ratio: 4, times: 1 } },
+      { seq: 4, t: 0, ev: { type: 'roll', player: 'p2', dice: [6, 1], sum: 7 } },
+      { seq: 5, t: 0, ev: { type: 'steal', thief: 'p0', victim: 'p2', resource: 'sheep' } },
+      { seq: 6, t: 0, ev: { type: 'islandRevealed', by: 'p0', island: 'f1', tiles: [], ports: [] } },
+    ] as never;
+    const { container } = render(<LogPanel log={log} env={env} />);
+    expect(container.querySelectorAll('.mini-die').length).toBe(4);
+    expect(container.querySelectorAll('hr').length).toBe(1); // between the two rolls
+    expect(container.querySelectorAll('[data-card="wood"]').length).toBe(2 + 4); // got 2 + gave 4
+    expect(container.textContent).toContain('You stole'); expect(container.textContent).toContain('uncovered a new hex');
+  });
+  it('chat sends trimmed messages through the store', () => {
+    const send = vi.spyOn(store, 'sendChat').mockResolvedValue({ ok: true });
+    render(<ChatPanel messages={[{ id: 1, from: 'p1', name: 'Bob', text: 'gg', t: 0 }]} you="p0" colors={{ p1: '#00f' }} onSend={(t) => store.sendChat(t)} />);
+    fireEvent.click(screen.getByText('Chat'));
+    expect(screen.getByText('gg')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Chat message'), { target: { value: 'hello' } });
+    fireEvent.click(screen.getByText('Send'));
+    expect(send).toHaveBeenCalledWith('hello');
+  });
+  it('shows the status pill, timer and a roll button only on your roll step', () => {
+    const s = toMain(game(3, 4));
+    const env = { ...envOf(s), deadline: Date.now() + 61_000 };
+    const { container } = render(<GameScreen env={env} hostId="p0" />);
+    expect(screen.getByText('Roll the dice')).toBeTruthy();
+    expect(container.querySelector('.pill.timer')!.textContent).toMatch(/^1:0\d$/);
+    expect((container.querySelector('[data-action="roll"]') as HTMLButtonElement).disabled).toBe(false);
+    cleanup();
+    const other = render(<GameScreen env={envOf(s, 'p1')} hostId="p0" />);
+    expect(other.container.querySelector('[data-action="roll"]')).toBeNull();
   });
 });

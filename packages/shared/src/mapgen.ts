@@ -1,57 +1,41 @@
-import type { HexKey, IslandInfo, MapData, Port, PortType, Resource, TerrainType, Tile } from './types';
-import { RESOURCES, RESOURCE_TERRAIN } from './types';
-import { HEX_DIRS, cornerKey, edgeKey, hexDistance, hexKey, hexNeighbor, hexNeighbors, parseHex } from './geometry';
-import { mulberry32, pick, shuffle } from './rng';
-import type { Rand } from './types';
+import type { HexKey, IslandInfo, MapData, Port, Rand, Resource, TerrainType, Tile } from './types';
+import { RESOURCE_TERRAIN } from './types';
+import { hexEdgeKey, hexKey, hexNeighbors } from './geometry';
+import { mulberry32, shuffle } from './rng';
 
-export interface MapPreset { mainTiles: number; deserts: number; fogSizes: number[]; ports: number }
+/**
+ * BLACK FOREST – the visible part of the map is fixed (a ring of forest around a lake with a desert island and
+ * six 2:1 wood ports). Everything around it is fog: each fog hex hides land or sea (decided by the map seed on the
+ * server) and is revealed when a road or settlement is built next to it.
+ * Coordinates are axial (q, r), pointy-top, centre = desert at (0,0).
+ */
+export const FOREST_VISIBLE: ReadonlyArray<readonly [number, number, TerrainType, number | null]> = [
+  [2, -4, 'fields', 9],
+  [1, -3, 'forest', 8], [2, -3, 'forest', 12],
+  [-1, -2, 'forest', 6], [0, -2, 'forest', 3], [1, -2, 'forest', 9], [2, -2, 'forest', 5], [3, -2, 'forest', 2], [4, -2, 'pasture', 6],
+  [-2, -1, 'forest', 4], [-1, -1, 'forest', 5], [2, -1, 'forest', 4], [3, -1, 'forest', 6],
+  [-2, 0, 'forest', 8], [0, 0, 'desert', null], [2, 0, 'forest', 9],
+  [-3, 1, 'forest', 10], [-2, 1, 'forest', 9], [1, 1, 'forest', 11], [2, 1, 'forest', 4],
+  [-3, 2, 'forest', 5], [-2, 2, 'forest', 4], [-1, 2, 'forest', 10], [0, 2, 'forest', 5], [1, 2, 'forest', 10],
+  [-3, 3, 'mountains', 8], [-2, 3, 'forest', 5], [-1, 3, 'forest', 9],
+  [-3, 4, 'pasture', 9],
+];
+/** the six water hexes around the desert island; each holds a 2:1 wood port on the edge facing away from the centre */
+export const FOREST_LAKE: ReadonlyArray<readonly [number, number, number]> = [
+  [0, -1, 5], [1, -1, 0], [-1, 0, 4], [1, 0, 1], [-1, 1, 3], [0, 1, 2],
+];
+/** fog radius (hexes from the desert): 4 reproduces the original board; bigger for 5+ players */
+export const fogRadiusFor = (playerCount: number) => (playerCount <= 4 ? 4 : playerCount <= 6 ? 5 : 6);
 
-/** Black Forest scales with player count (2-4 / 5-6 / 7-8). All values are tunable. */
-export function presetFor(playerCount: number): MapPreset {
-  if (playerCount <= 4) return { mainTiles: 19, deserts: 1, fogSizes: [4, 5], ports: 9 };
-  if (playerCount <= 6) return { mainTiles: 30, deserts: 1, fogSizes: [4, 5, 6], ports: 11 };
-  return { mainTiles: 42, deserts: 2, fogSizes: [5, 5, 6, 6], ports: 14 };
-}
-
-const TERRAIN_WEIGHTS: Array<[Resource, number]> = [['wood', 4], ['brick', 3], ['sheep', 4], ['wheat', 4], ['ore', 3]];
 const BASE_TOKENS = [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12];
+/** what lies in the fog: brick/wheat/ore are scarce on the visible ring, so the fog is rich in them */
+const HIDDEN_WEIGHTS: Array<[Resource, number]> = [['brick', 5], ['wheat', 4], ['ore', 4], ['sheep', 4], ['wood', 2]];
 
-function growBlob(start: HexKey, size: number, rnd: Rand, ok: (k: HexKey) => boolean): HexKey[] | null {
-  const set = new Set<HexKey>([start]);
-  const order = [start];
-  while (set.size < size) {
-    const cand = new Map<HexKey, number>();
-    for (const k of set) for (const n of hexNeighbors(k)) if (!set.has(n) && ok(n)) cand.set(n, (cand.get(n) ?? 0) + 1);
-    if (!cand.size) return null;
-    const entries = [...cand].map(([k, c]) => [k, c * c] as const);
-    let roll = rnd() * entries.reduce((a, [, w]) => a + w, 0);
-    let chosen = entries[0]![0];
-    for (const [k, w] of entries) { roll -= w; if (roll <= 0) { chosen = k; break; } }
-    set.add(chosen); order.push(chosen);
-  }
-  return order;
+function weighted<T>(items: Array<[T, number]>, rnd: Rand): T {
+  let roll = rnd() * items.reduce((a, [, w]) => a + w, 0);
+  for (const [v, w] of items) { roll -= w; if (roll <= 0) return v; }
+  return items[0]![0];
 }
-
-function fillHoles(land: Set<HexKey>) {
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const k of [...land]) for (const n of hexNeighbors(k)) {
-      if (!land.has(n) && hexNeighbors(n).every((x) => land.has(x))) { land.add(n); changed = true; }
-    }
-  }
-}
-
-function terrainBag(count: number, rnd: Rand): Resource[] {
-  const total = TERRAIN_WEIGHTS.reduce((a, [, w]) => a + w, 0);
-  const raw = TERRAIN_WEIGHTS.map(([r, w]) => ({ r, n: Math.floor((count * w) / total), frac: (count * w) / total - Math.floor((count * w) / total) }));
-  let left = count - raw.reduce((a, x) => a + x.n, 0);
-  for (const x of [...raw].sort((a, b) => b.frac - a.frac)) { if (left <= 0) break; x.n++; left--; }
-  const bag: Resource[] = [];
-  for (const x of raw) for (let i = 0; i < x.n; i++) bag.push(x.r);
-  return shuffle(bag, rnd);
-}
-
 function tokenBag(k: number, rnd: Rand): number[] {
   const out: number[] = [];
   while (out.length + BASE_TOKENS.length <= k) out.push(...BASE_TOKENS);
@@ -59,142 +43,41 @@ function tokenBag(k: number, rnd: Rand): number[] {
   return out;
 }
 
-/** Assign tokens so that no two red numbers (6/8) touch. */
-function assignNumbers(tiles: Tile[], rnd: Rand) {
-  const land = tiles.filter((t) => t.terrain !== 'desert');
-  const keys = new Map(land.map((t) => [hexKey(t.q, t.r), t]));
-  for (let attempt = 0; attempt < 400; attempt++) {
-    const bag = shuffle(tokenBag(land.length, rnd), rnd);
-    land.forEach((t, i) => (t.number = bag[i]!));
-    const bad = land.some((t) => (t.number === 6 || t.number === 8) && hexNeighbors(hexKey(t.q, t.r)).some((n) => { const o = keys.get(n); return o && (o.number === 6 || o.number === 8); }));
-    if (!bad) return;
-  }
-}
-
-function coastalEdges(hexes: HexKey[], isLand: (k: HexKey) => boolean): string[] {
-  const out: string[] = [];
-  for (const h of hexes) for (let i = 0; i < 6; i++) {
-    if (!isLand(hexNeighbor(h, i))) out.push(edgeKey(cornerKey(h, i), cornerKey(h, i + 1)));
-  }
+export function hexesWithin(radius: number): HexKey[] {
+  const out: HexKey[] = [];
+  for (let q = -radius; q <= radius; q++) for (let r = Math.max(-radius, -q - radius); r <= Math.min(radius, -q + radius); r++) out.push(hexKey(q, r));
   return out;
 }
+const dist0 = (k: HexKey) => { const [q, r] = k.split(',').map(Number) as [number, number]; return Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r)); };
 
-function pickPorts(candidates: string[], count: number, blockedVertices: Set<string>, rnd: Rand): string[] {
-  let best: string[] = [];
-  for (let attempt = 0; attempt < 60 && best.length < count; attempt++) {
-    const used = new Set<string>(blockedVertices);
-    const chosen: string[] = [];
-    for (const e of shuffle(candidates.slice(), rnd)) {
-      const [a, b] = e.split('|') as [string, string];
-      if (used.has(a) || used.has(b)) continue;
-      chosen.push(e); used.add(a); used.add(b);
-      if (chosen.length === count) break;
-    }
-    if (chosen.length > best.length) best = chosen;
-  }
-  return best;
-}
-
-function tryGenerate(playerCount: number, rnd: Rand): MapData | null {
-  const preset = presetFor(playerCount);
-  // ---- main island
-  const mainOrder = growBlob('0,0', preset.mainTiles, rnd, () => true)!;
-  const mainSet = new Set(mainOrder);
-  fillHoles(mainSet);
-  const mainKeys = [...mainSet];
-  const resBag = terrainBag(mainKeys.length - preset.deserts, rnd);
-  const deserts = new Set(shuffle(mainKeys.slice(), rnd).slice(0, preset.deserts));
-  const tiles: Tile[] = [];
-  const mainTiles: Tile[] = mainKeys.map((k) => {
-    const { q, r } = parseHex(k);
-    const t: Tile = { q, r, terrain: deserts.has(k) ? 'desert' : RESOURCE_TERRAIN[resBag.pop()!], number: null, island: 'main' };
-    return t;
-  });
-  assignNumbers(mainTiles, rnd);
-  tiles.push(...mainTiles);
-
-  // ---- fog islands, each reachable by a 2-edge sea lane across one strait hex
-  const land = new Set<HexKey>(mainSet);
-  const forbidden = new Set<HexKey>();
-  const anchors: HexKey[] = [];
-  const islands: IslandInfo[] = [{ id: 'main', hidden: false, bridgeEdges: [], fogHexes: [] }];
-  const ports: Port[] = [];
-  const bridgeVertices = new Set<string>();
-  const islandTileLists: Array<{ id: string; keys: HexKey[]; endVertex: string }> = [];
-
-  for (let n = 0; n < preset.fogSizes.length; n++) {
-    const id = `i${n + 1}`;
-    let placed = false;
-    for (let attempt = 0; attempt < 400 && !placed; attempt++) {
-      const A = pick(mainKeys, rnd);
-      if (anchors.some((a) => hexDistance(a, A) < (attempt < 200 ? 4 : 2))) continue;
-      const j = Math.floor(rnd() * 6);
-      const S = hexNeighbor(A, j), F = hexNeighbor(S, j);
-      if (land.has(S) || land.has(F) || forbidden.has(S) || forbidden.has(F)) continue;
-      const sNeighbors = hexNeighbors(S).filter((x) => x !== A && x !== F);
-      if (sNeighbors.some((x) => land.has(x))) continue;
-      const blockSet = new Set(sNeighbors);
-      const blob = growBlob(F, preset.fogSizes[n]!, rnd, (k) =>
-        k !== S && !blockSet.has(k) && !forbidden.has(k) && !land.has(k) && hexNeighbors(k).every((x) => !land.has(x) || false));
-      if (!blob) continue;
-      // island must not touch the strait neighbours or existing land
-      if (blob.some((k) => blockSet.has(k) || hexNeighbors(k).some((x) => land.has(x)))) continue;
-      // ---- sea lane: S's boundary from the A-side corner to the F-side corner
-      const c = (i: number) => cornerKey(S, i);
-      const opt1 = [edgeKey(c(j + 4), c(j + 5)), edgeKey(c(j + 5), c(j + 6))];
-      const opt2 = [edgeKey(c(j + 3), c(j + 2)), edgeKey(c(j + 2), c(j + 1))];
-      const lane = rnd() < 0.5 ? opt1 : opt2;
-      const endVertex = lane === opt1 ? c(j) : c(j + 1);
-      // terrain & numbers
-      const bag = terrainBag(blob.length, rnd);
-      const isl: Tile[] = blob.map((k) => { const { q, r } = parseHex(k); return { q, r, terrain: RESOURCE_TERRAIN[bag.pop()!], number: null, island: id }; });
-      assignNumbers(isl, rnd);
-      tiles.push(...isl);
-      const { q: sq, r: sr } = parseHex(S);
-      tiles.push({ q: sq, r: sr, terrain: 'sea', number: null, island: 'strait' });
-      blob.forEach((k) => land.add(k));
-      forbidden.add(S); sNeighbors.forEach((x) => forbidden.add(x));
-      anchors.push(A);
-      lane.forEach((e) => e.split('|').forEach((v) => bridgeVertices.add(v)));
-      // cloud cover = island + a decoy ring of neighbouring sea (indistinguishable to clients)
-      const fog = new Set<HexKey>(blob);
-      for (const k of blob) for (const nb of hexNeighbors(k)) if (!mainSet.has(nb)) fog.add(nb);
-      islands.push({ id, hidden: true, bridgeEdges: lane, fogHexes: [...fog] });
-      islandTileLists.push({ id, keys: blob, endVertex });
-      placed = true;
-    }
-    if (!placed) return null;
-  }
-
-  // ---- ports
-  const isLand = (k: HexKey) => land.has(k);
-  const mainCoast = coastalEdges(mainKeys, isLand);
-  const portEdges = pickPorts(mainCoast, preset.ports, bridgeVertices, rnd);
-  const genericCount = Math.round((portEdges.length * 4) / 9);
-  const types: PortType[] = [];
-  for (let i = 0; i < genericCount; i++) types.push('generic');
-  const specific: Resource[] = [];
-  while (types.length + specific.length < portEdges.length) specific.push(...shuffle(RESOURCES.slice(), rnd));
-  types.push(...specific.slice(0, portEdges.length - types.length));
-  shuffle(types, rnd);
-  portEdges.forEach((e, i) => ports.push({ id: `p${i + 1}`, edge: e, type: types[i]!, island: 'main' }));
-  for (const il of islandTileLists) {
-    const cand = coastalEdges(il.keys, isLand).filter((e) => !e.split('|').includes(il.endVertex));
-    const e = pickPorts(cand, 1, new Set(), rnd)[0];
-    if (e) ports.push({ id: `p${ports.length + 1}`, edge: e, type: pick(RESOURCES, rnd), island: il.id });
-  }
-
-  const desert = mainTiles.find((t) => t.terrain === 'desert')!;
-  return { tiles, islands, ports, startRobber: hexKey(desert.q, desert.r) };
-}
-
-/** Deterministic for a given (playerCount, seed). */
+/** Deterministic for a given (playerCount, seed); the visible board never changes. */
 export function generateMap(playerCount: number, seed: number): MapData {
   const rnd = mulberry32(seed);
-  for (let i = 0; i < 200; i++) {
-    const m = tryGenerate(playerCount, rnd);
-    if (m) return m;
+  const radius = fogRadiusFor(playerCount);
+  const tiles: Tile[] = FOREST_VISIBLE.map(([q, r, terrain, number]) => ({ q, r, terrain, number, island: 'main' }));
+  const known = new Set<HexKey>(tiles.map((t) => hexKey(t.q, t.r)));
+  FOREST_LAKE.forEach(([q, r]) => known.add(hexKey(q, r)));
+
+  const hidden = hexesWithin(radius).filter((k) => !known.has(k));
+  const hiddenTiles: Tile[] = hidden.map((k) => {
+    const [q, r] = k.split(',').map(Number) as [number, number];
+    const sea = rnd() < (dist0(k) === radius ? 0.34 : 0.16);
+    return { q, r, terrain: sea ? 'sea' : RESOURCE_TERRAIN[weighted(HIDDEN_WEIGHTS, rnd)], number: null, island: '' };
+  });
+  // number tokens for hidden land; never put two red numbers (6/8) side by side, also against the visible ring
+  const byKey = new Map<HexKey, Tile>([...tiles, ...hiddenTiles].map((t) => [hexKey(t.q, t.r), t]));
+  const land = hiddenTiles.filter((t) => t.terrain !== 'sea');
+  for (let attempt = 0; attempt < 600; attempt++) {
+    const bag = shuffle(tokenBag(land.length, rnd), rnd);
+    land.forEach((t, i) => (t.number = bag[i]!));
+    const red = (x?: Tile) => !!x && (x.number === 6 || x.number === 8);
+    if (!land.some((t) => red(t) && hexNeighbors(hexKey(t.q, t.r)).some((n) => red(byKey.get(n))))) break;
   }
-  throw new Error('Map generation failed');
+  const islands: IslandInfo[] = [{ id: 'main', hidden: false, bridgeEdges: [], fogHexes: [] }];
+  hiddenTiles.forEach((t, i) => {
+    t.island = `f${i + 1}`;
+    islands.push({ id: t.island, hidden: true, bridgeEdges: [], fogHexes: [hexKey(t.q, t.r)] });
+  });
+  const ports: Port[] = FOREST_LAKE.map(([q, r, edge], i) => ({ id: `p${i + 1}`, edge: hexEdgeKey(hexKey(q, r), edge), type: 'wood', island: 'main' }));
+  return { tiles: [...tiles, ...hiddenTiles], islands, ports, startRobber: '0,0' };
 }
-export { HEX_DIRS };

@@ -17,5 +17,8 @@ export interface LobbyView {
 }
 export interface GameEnvelope {
   view: GameView; connected: Record<string, boolean>; botControlled: Record<string, boolean>;
+  /** seats that are bots from the start (shown with a robot avatar) */
+  bots: Record<string, boolean>;
   deadline: number | null; serverTime: number; events: LogEntry[]; reset: boolean;
 }
+export interface ChatMessage { id: number; from: string; name: string; text: string; t: number }

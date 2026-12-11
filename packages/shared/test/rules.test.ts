@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyAction, edgeEnds, getBoard, getView, hexCorners, hexKey, legalRoadEdges, legalSettlementVertices, longestRoadLength,
+  applyAction, edgeEnds, getBoard, getView, hexCorners, hexEdgeKey, hexKey, legalRoadEdges, legalSettlementVertices, longestRoadLength,
   redactEvent, tradeRatios, TERRAIN_RESOURCE, totalPoints, publicPoints, type GameState,
 } from '../src';
 import { MAIN_NUMBERED, act, dice, fresh, give, key, newGame, rejected } from './helpers';
@@ -134,21 +134,19 @@ describe('trading', () => {
     expect(s.players[1]!.resources).toMatchObject({ wood: 2, ore: 0 });
     expect(rejected(s, 'p1', { type: 'acceptTrade', tradeId: id })).toMatch(/no longer open/); // no duplicate execution
   });
-  it('bank 4:1, generic port 3:1, specific port 2:1', () => {
+  it('bank 4:1, and 2:1 on the wood ports (the only ports on Black Forest)', () => {
     const s = fresh(3); s.step = 'main';
-    const generic = s.map.ports.find((p) => p.type === 'generic')!;
-    const specific = s.map.ports.find((p) => p.type !== 'generic' && p.island === 'main')!;
+    const port = s.map.ports[0]!;
     give(s, 'p0', { wood: 4, brick: 4 });
     expect(tradeRatios(s, 'p0').wood).toBe(4);
     let t = act(s, 'p0', { type: 'bankTrade', give: 'wood', get: 'ore' });
     expect(t.players[0]!.resources).toMatchObject({ wood: 0, ore: 1 });
     expect(rejected(s, 'p1', { type: 'bankTrade', give: 'wood', get: 'ore' })).toMatch(/turn/);
-    s.players[0]!.settlements.push(edgeEnds(generic.edge)[0]);
-    expect(tradeRatios(s, 'p0')).toMatchObject({ wood: 3, brick: 3 });
-    s.players[0]!.settlements.push(edgeEnds(specific.edge)[1]);
-    expect(tradeRatios(s, 'p0')[specific.type as 'wood']).toBe(2);
-    t = act(s, 'p0', { type: 'bankTrade', give: specific.type as 'wood', get: specific.type === 'ore' ? 'wood' : 'ore' });
-    expect(t.players[0]!.resources[specific.type as 'wood']).toBe((specific.type === 'wood' || specific.type === 'brick' ? 4 : 0) - 2);
+    s.players[0]!.settlements.push(edgeEnds(port.edge)[0]);
+    expect(tradeRatios(s, 'p0')).toMatchObject({ wood: 2, brick: 4, ore: 4 });
+    t = act(s, 'p0', { type: 'bankTrade', give: 'wood', get: 'ore', times: 2 });
+    expect(t.players[0]!.resources).toMatchObject({ wood: 0, ore: 2 });
+    expect(rejected(s, 'p0', { type: 'bankTrade', give: 'brick', get: 'ore', times: 2 })).toMatch(/Not enough/); // brick is still 4:1
   });
 });
 
@@ -264,43 +262,55 @@ describe('longest road', () => {
   });
 });
 
-describe('Black Forest exploration', () => {
-  it('building the sea lane reveals the island for everyone, with the exact predetermined terrain', () => {
+describe('Black Forest exploration (fog hexes)', () => {
+  it('building next to fog reveals exactly the touching hexes, for everyone, with predetermined contents', () => {
     let s = fresh(3, 5); s.step = 'main';
-    const b = getBoard(s.map);
-    const isl = s.map.islands.find((i) => i.hidden)!;
-    const hiddenTiles = s.map.tiles.filter((t) => t.island === isl.id);
-    const [e1, e2] = isl.bridgeEdges.map(edgeEnds) as [[string, string], [string, string]];
-    const mid = e1.find((v) => e2.includes(v))!;
-    const start = e1.find((v) => v !== mid)!, end = e2.find((v) => v !== mid)!;
-    s.players[0]!.settlements.push(start);
+    // tile (2,-4) is the wheat hex on the northern edge; its east edge touches the single fog hex (3,-4)
+    const east = hexEdgeKey(hexKey(2, -4), 1);
+    const [a, b2] = edgeEnds(east);
+    s.players[0]!.settlements.push(a);
     give(s, 'p0', { wood: 4, brick: 4 });
-    expect(legalRoadEdges(s, 'p0')).toContain(isl.bridgeEdges.find((e) => edgeEnds(e).includes(start))!);
-    expect(JSON.stringify(getView(s, 'p1').tiles)).not.toContain(`"island":"${isl.id}"`);
-    const first = isl.bridgeEdges.find((e) => edgeEnds(e).includes(start))!, second = isl.bridgeEdges.find((e) => e !== first)!;
-    // island-side edges are unusable before discovery
-    expect(legalRoadEdges(s, 'p0').every((e) => !b.edges.get(e)!.hexes.some((h) => b.tiles.get(h)!.island === isl.id))).toBe(true);
-    s = act(s, 'p0', { type: 'buildRoad', edge: first });
-    expect(s.revealed).toEqual([]);
-    let r = applyAction(s, 'p0', { type: 'buildRoad', edge: second });
+    const target = s.map.tiles.find((t) => t.q === 3 && t.r === -4)!;
+    expect(getView(s, 'p1').fog.some((f) => f.hexes[0] === '3,-4')).toBe(true);
+    expect(legalRoadEdges(s, 'p0')).toContain(east);
+    const r = applyAction(s, 'p0', { type: 'buildRoad', edge: east });
     if (!r.ok) throw new Error(r.error);
     s = r.state;
-    expect(s.revealed).toEqual([isl.id]);
-    const ev = r.events.find((e) => e.type === 'islandRevealed')!;
-    expect(ev.tiles).toEqual(hiddenTiles);
-    // all players now see identical terrain & no fog for that island
+    const reveals = r.events.filter((e) => e.type === 'islandRevealed');
+    expect(reveals).toHaveLength(1);
+    expect(reveals[0]!.tiles).toEqual([target]);
+    expect(s.revealed).toEqual([target.island]);
     for (const pid of ['p0', 'p1', 'p2']) {
       const v = getView(s, pid);
-      expect(v.tiles.filter((t) => t.island === isl.id)).toEqual(hiddenTiles);
-      expect(v.fog.some((f) => f.id === isl.id)).toBe(false);
+      expect(v.fog.some((f) => f.id === target.island)).toBe(false);
+      expect(v.fog.length).toBe(25);
+      expect(v.tiles.some((t) => t.q === 3 && t.r === -4)).toBe(target.terrain !== 'sea');
     }
-    // can build on it, and it produces
-    expect(legalSettlementVertices({ ...s, step: 'main' }, 'p0')).toContain(end);
-    const t = hiddenTiles.find((x) => x.number)!;
-    const corner = hexCorners(hexKey(t.q, t.r))[0]!;
-    s.players[1]!.cities.push(corner); s.step = 'roll';
-    const s2 = act(s, 'p0', { type: 'roll' }, dice(t.number!));
-    expect(s2.players[1]!.resources[TERRAIN_RESOURCE[t.terrain]!]).toBeGreaterThanOrEqual(2);
+    void b2;
+  });
+  it('a new settlement also reveals adjacent fog, and revealed land produces resources', () => {
+    let s = fresh(3, 5); s.step = 'main';
+    const v = hexCorners(hexKey(2, -4))[1]!; // upper-right corner of the wheat hex touches fog (3,-4)
+    s.players[0]!.roads.push(hexEdgeKey(hexKey(2, -4), 0)); // road ending at v so the settlement is connected
+    give(s, 'p0', { wood: 1, brick: 1, sheep: 1, wheat: 1 });
+    const r = applyAction(s, 'p0', { type: 'buildSettlement', vertex: v });
+    if (!r.ok) throw new Error(r.error);
+    expect(r.events.filter((e) => e.type === 'islandRevealed')).toHaveLength(1);
+    s = r.state;
+    // find a revealed fog land hex with a number and make it pay out
+    const land = s.map.tiles.find((t) => t.island !== 'main' && s.revealed.includes(t.island) && t.terrain !== 'sea');
+    if (land) {
+      const corner = hexCorners(hexKey(land.q, land.r))[0]!;
+      s.players[1]!.cities.push(corner); s.step = 'roll'; s.current = 'p0';
+      const s2 = act(s, 'p0', { type: 'roll' }, dice(land.number!));
+      expect(s2.players[1]!.resources[TERRAIN_RESOURCE[land.terrain]!]).toBeGreaterThanOrEqual(2);
+    }
+  });
+  it('cannot build on or next to unrevealed fog interior', () => {
+    const s = fresh(3, 5); s.step = 'main';
+    const hiddenOnly = [...getBoard(s.map).edges.values()].find((e) => e.hexes.every((h) => getBoard(s.map).tiles.get(h)!.island !== 'main'))!;
+    s.players[0]!.roads.push(hiddenOnly.key);
+    expect(legalRoadEdges(s, 'p0').every((e) => getBoard(s.map).edges.get(e)!.hexes.some((h) => getBoard(s.map).tiles.get(h)!.island === 'main'))).toBe(true);
   });
 });
 

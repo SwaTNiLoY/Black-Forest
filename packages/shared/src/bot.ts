@@ -73,8 +73,8 @@ export function chooseBotAction(s: GameState, pid: string, rand: Rand): Action |
   if (covers(r, COSTS.road) && p.roads.length < 15 && handTotal(r) > 2) {
     const edges = legalRoadEdges(s, pid);
     const b = getBoard(s.map);
-    const lane = edges.filter((e) => b.bridge.has(e));
-    if (edges.length) return { type: 'buildRoad', edge: pickOf(lane.length && rand() < 0.7 ? lane : edges, rand) };
+    const explore = edges.filter((e) => edgeEnds(e).some((v) => b.vertices.get(v)!.hexes.some((h) => !isIslandRevealed(s, b.tiles.get(h)!.island))));
+    if (edges.length) return { type: 'buildRoad', edge: pickOf(explore.length && rand() < 0.7 ? explore : edges, rand) };
   }
   return { type: 'endTurn' };
 }

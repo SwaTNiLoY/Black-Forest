@@ -165,3 +165,30 @@ describe('persistence', () => {
     expect(g.view.players.find((p) => p.id === sess.playerId)!.settlements).toContain(v0);
   });
 });
+
+describe('chat and pacing', () => {
+  it('delivers chat to everyone, trims input and replays history on rejoin', async () => {
+    ctx = await boot();
+    const a = ctx.client(), b = ctx.client();
+    const got: any[] = []; b.socket.on('chat', (m) => got.push(m));
+    const r = await a.create('Alice', { maxPlayers: 2 });
+    await b.join(r.code, 'Bob');
+    expect((await a.call('chat:send', { text: '  hello <b>there</b>  ' })).ok).toBe(true);
+    expect((await a.call('chat:send', { text: '   ' })).ok).toBe(false);
+    expect((await a.call('chat:send', { text: 5 })).ok).toBe(false);
+    await b.until(() => got.length === 1);
+    expect(got[0]).toMatchObject({ name: 'Alice', text: 'hello <b>there</b>' });
+    const hist: any[][] = [];
+    const b2 = ctx.client(); b2.socket.on('chat:history', (h) => hist.push(h)); await b2.ready();
+    await b2.call('room:rejoin', { code: r.code, playerId: b.session!.playerId, token: b.session!.token });
+    await b2.until(() => hist.length);
+    expect(hist[0]!.map((m) => m.text)).toEqual(['hello <b>there</b>']);
+  });
+  it('marks real bots in the game envelope so clients can show robot avatars', async () => {
+    ctx = await boot();
+    const a = ctx.client(); await a.create('Host', { maxPlayers: 2 }); await a.call('room:addBot'); await a.call('room:start');
+    const g = await a.until(() => a.game);
+    const botId = g.view.players.find((p) => p.id !== g.view.you)!.id;
+    expect(g.bots[botId]).toBe(true); expect(g.bots[g.view.you]).toBe(false);
+  });
+});

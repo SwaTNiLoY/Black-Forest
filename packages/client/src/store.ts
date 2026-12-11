@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import type { Action, GameEnvelope, LobbyView, LogEntry, RoomSettings } from '@bf/shared';
+import type { Action, ChatMessage, GameEnvelope, LobbyView, LogEntry, RoomSettings } from '@bf/shared';
 import { play } from './audio';
 
 export interface Session { code: string; playerId: string; token: string }
@@ -11,6 +11,7 @@ export interface AppState {
   lobby: LobbyView | null;
   game: GameEnvelope | null;
   log: LogEntry[];
+  chat: ChatMessage[];
   toasts: Toast[];
   /** serverTime - clientTime, for countdowns */
   skew: number;
@@ -24,7 +25,7 @@ const load = (): Session | null => { try { return JSON.parse(localStorage.getIte
 const save = (s: Session | null) => { try { s ? localStorage.setItem(SESSION_KEY, JSON.stringify(s)) : localStorage.removeItem(SESSION_KEY); } catch { /* ignore */ } };
 
 class Store {
-  state: AppState = { status: 'connecting', session: load(), lobby: null, game: null, log: [], toasts: [], skew: 0, kicked: null, lastReveal: null };
+  state: AppState = { status: 'connecting', session: load(), lobby: null, game: null, log: [], chat: [], toasts: [], skew: 0, kicked: null, lastReveal: null };
   private listeners = new Set<() => void>();
   private socket: Socket | null = null;
   private toastId = 0;
@@ -45,6 +46,8 @@ class Store {
     s.on('connect_error', () => this.set({ status: 'offline' }));
     s.on('lobby', (l: LobbyView) => this.set(l.inGame ? { lobby: l } : { lobby: l, game: null, log: [] }));
     s.on('game', (g: GameEnvelope) => this.onGame(g));
+    s.on('chat', (m: ChatMessage) => this.set({ chat: [...this.state.chat, m].slice(-100) }));
+    s.on('chat:history', (h: ChatMessage[]) => this.set({ chat: h }));
     s.on('kicked', (k: { reason: string }) => { this.set({ kicked: k.reason, lobby: null, game: null }); });
   }
 
@@ -101,7 +104,8 @@ class Store {
   removePlayer(playerId: string) { return this.withToast(this.call('room:remove', { playerId })); }
   start() { return this.withToast(this.call('room:start')); }
   rematch() { return this.withToast(this.call('room:rematch')); }
-  async leave() { await this.call('room:leave'); save(null); this.set({ session: null, lobby: null, game: null, log: [] }); }
+  async leave() { await this.call('room:leave'); save(null); this.set({ session: null, lobby: null, game: null, log: [], chat: [] }); }
+  sendChat(text: string) { return this.withToast(this.call('chat:send', { text })); }
   async act(action: Action) {
     const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
     const r = await this.withToast(this.call('game:action', { id, action }));

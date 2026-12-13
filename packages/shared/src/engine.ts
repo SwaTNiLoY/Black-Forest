@@ -85,6 +85,8 @@ export function cloneState(s: GameState): GameState {
 export const getPlayer = (s: GameState, id: string): PlayerState => s.players.find((p) => p.id === id) ?? fail('Unknown player');
 export const isIslandRevealed = (s: GameState, island: string) => island === 'main' || island === 'strait' || s.revealed.includes(island);
 const isRevealedLand = (s: GameState, t: Tile | undefined) => !!t && t.terrain !== 'sea' && isIslandRevealed(s, t.island);
+/** land you can build on: the desert island is a scenic rock in the lake, not a place to settle */
+const isBuildable = (s: GameState, t: Tile | undefined) => isRevealedLand(s, t) && t!.terrain !== 'desert';
 
 export function occupancy(s: GameState): Map<string, { pid: string; type: 'settlement' | 'city' }> {
   const m = new Map<string, { pid: string; type: 'settlement' | 'city' }>();
@@ -96,19 +98,30 @@ export function occupancy(s: GameState): Map<string, { pid: string; type: 'settl
 }
 const allRoads = (s: GameState) => new Set(s.players.flatMap((p) => p.roads));
 
-export function legalSettlementVertices(s: GameState, pid: string): string[] {
+function settlementSpots(s: GameState, pid: string, strict: boolean): string[] {
   const p = getPlayer(s, pid), b = getBoard(s.map), occ = occupancy(s);
   const setup = s.step === 'setupSettlement';
   if (p.settlements.length >= LIMITS.settlements) return [];
   const mine = new Set(p.roads.flatMap(edgeEnds));
   const out: string[] = [];
   for (const [v, info] of b.vertices) {
-    if (occ.has(v) || !info.hexes.some((h) => isRevealedLand(s, b.tiles.get(h)))) continue;
+    if (occ.has(v) || !info.hexes.some((h) => isBuildable(s, b.tiles.get(h)))) continue;
+    if (strict && info.hexes.some((h) => !isIslandRevealed(s, b.tiles.get(h)!.island))) continue; // no building next to an uncovered cloud
     if (info.adj.some((a) => occ.has(a))) continue;
     if (!setup && !mine.has(v)) continue;
     out.push(v);
   }
   return out;
+}
+
+/**
+ * Where a settlement may go. Never next to an uncovered cloud — with one exception: during the opening placement, a
+ * player for whom the ring has no legal corner left (only possible at big tables) may settle at the cloud's edge, so
+ * the setup can never get stuck. Settling there lifts the adjacent clouds.
+ */
+export function legalSettlementVertices(s: GameState, pid: string): string[] {
+  const strict = settlementSpots(s, pid, true);
+  return strict.length === 0 && s.step === 'setupSettlement' ? settlementSpots(s, pid, false) : strict;
 }
 
 export function legalRoadEdges(s: GameState, pid: string): string[] {
@@ -119,7 +132,7 @@ export function legalRoadEdges(s: GameState, pid: string): string[] {
   const out: string[] = [];
   for (const [e, info] of b.edges) {
     if (taken.has(e)) continue;
-    if (!b.bridge.has(e) && !info.hexes.some((h) => isRevealedLand(s, b.tiles.get(h)))) continue;
+    if (!b.bridge.has(e) && !info.hexes.some((h) => isBuildable(s, b.tiles.get(h)))) continue;
     if (setup) { if (info.a === s.setup.lastSettlement || info.b === s.setup.lastSettlement) out.push(e); continue; }
     const ok = [info.a, info.b].some((v) => {
       const o = occ.get(v);
@@ -284,6 +297,15 @@ function checkWin(s: GameState, ev: GameEvent[]) {
   }
 }
 
+function sumHands(a: ResourceHand, b: ResourceHand): ResourceHand { const o = emptyHand(); addHand(o, a); addHand(o, b); return o; }
+/** The open trade, if `p` is allowed to respond to it. */
+function openTrade(s: GameState, p: PlayerState, id: unknown) {
+  const t = s.trade;
+  if (!t || t.id !== id) return fail('That trade is no longer open');
+  if (t!.from === p.id) return fail('Use cancel to withdraw your own trade');
+  if (t!.to && !t!.to.includes(p.id)) return fail('This trade is not offered to you');
+  return t!;
+}
 const requireTurn = (s: GameState, p: PlayerState) => { if (s.current !== p.id) fail('Not your turn'); };
 const requireStep = (s: GameState, ...steps: GameState['step'][]) => { if (!steps.includes(s.step)) fail(`Not allowed right now (${s.step})`); };
 
@@ -455,7 +477,9 @@ function handle(s: GameState, p: PlayerState, a: Action, rand: Rand, ev: GameEve
     case 'offerTrade': {
       requireTurn(s, p); requireStep(s, 'main');
       const give = cleanHand(a.give), get = cleanHand(a.get);
-      if (!handTotal(give) || !handTotal(get)) fail('A trade needs cards on both sides');
+      const getAny = a.getAny ?? 0;
+      if (!Number.isInteger(getAny) || getAny < 0 || getAny > 20) fail('Invalid amount');
+      if (!handTotal(give) || !(handTotal(get) + getAny)) fail('A trade needs cards on both sides');
       if (RESOURCES.some((r) => give[r] > 0 && get[r] > 0)) fail('You cannot trade a resource for the same resource');
       if (!covers(p.resources, give)) fail('You do not have those resources');
       let to: string[] | null = null;
@@ -463,35 +487,71 @@ function handle(s: GameState, p: PlayerState, a: Action, rand: Rand, ev: GameEve
         if (!Array.isArray(a.to) || !a.to.length || a.to.some((id) => typeof id !== 'string' || id === p.id || !s.players.some((x) => x.id === id))) fail('Invalid trade partners');
         to = [...new Set(a.to)];
       }
-      s.trade = { id: `t${s.nextId++}`, from: p.id, to, give, get, rejectedBy: [] };
+      s.trade = { id: `t${s.nextId++}`, from: p.id, to, give, get, getAny, rejectedBy: [], accepted: [], counters: [] };
       ev.push({ type: 'offerTrade', trade: s.trade });
       return;
     }
     case 'acceptTrade': {
       requireStep(s, 'main');
-      const t = s.trade;
-      if (!t || t.id !== a.tradeId) fail('That trade is no longer open');
-      const tr = t!;
-      if (tr.from === p.id) fail('You cannot accept your own trade');
-      if (tr.to && !tr.to.includes(p.id)) fail('This trade is not offered to you');
-      const from = getPlayer(s, tr.from);
-      if (!covers(from.resources, tr.give) || !covers(p.resources, tr.get)) fail('One side no longer has the resources');
-      subHand(from.resources, tr.give); subHand(p.resources, tr.get);
-      addHand(p.resources, tr.give); addHand(from.resources, tr.get);
-      s.trade = null; // consumed exactly once
-      ev.push({ type: 'trade', from: tr.from, with: p.id, give: tr.give, get: tr.get });
+      const tr = openTrade(s, p, a.tradeId);
+      const pick = cleanHand(a.pick);
+      if (tr.getAny > 0) {
+        if (handTotal(pick) !== tr.getAny) fail(`Choose ${tr.getAny} card${tr.getAny === 1 ? '' : 's'} to give`);
+        if (RESOURCES.some((r) => pick[r] > 0 && tr.give[r] > 0)) fail('You cannot give back a resource that is being offered');
+      } else if (handTotal(pick)) fail('No extra cards were asked for');
+      if (!covers(p.resources, sumHands(tr.get, pick))) fail('You do not have those resources');
+      tr.rejectedBy = tr.rejectedBy.filter((x) => x !== p.id); tr.counters = tr.counters.filter((c) => c.from !== p.id);
+      tr.accepted = [...tr.accepted.filter((x) => x.id !== p.id), { id: p.id, pick }];
+      ev.push({ type: 'tradeAccepted', player: p.id, tradeId: tr.id });
       return;
     }
     case 'rejectTrade': {
       requireStep(s, 'main');
-      const t = s.trade;
-      if (!t || t.id !== a.tradeId) fail('That trade is no longer open');
-      if (t!.from === p.id) fail('Use cancel to withdraw your own trade');
-      if (t!.to && !t!.to.includes(p.id)) fail('This trade is not offered to you');
-      if (!t!.rejectedBy.includes(p.id)) t!.rejectedBy.push(p.id);
-      ev.push({ type: 'rejectTrade', player: p.id, tradeId: t!.id });
-      const audience = t!.to ?? s.order.filter((id) => id !== t!.from);
-      if (audience.every((id) => t!.rejectedBy.includes(id))) { s.trade = null; ev.push({ type: 'tradeClosed', reason: 'rejected' }); }
+      const tr = openTrade(s, p, a.tradeId);
+      tr.accepted = tr.accepted.filter((x) => x.id !== p.id); tr.counters = tr.counters.filter((c) => c.from !== p.id);
+      if (!tr.rejectedBy.includes(p.id)) tr.rejectedBy.push(p.id);
+      ev.push({ type: 'rejectTrade', player: p.id, tradeId: tr.id });
+      const audience = tr.to ?? s.order.filter((id) => id !== tr.from);
+      if (audience.every((id) => tr.rejectedBy.includes(id))) { s.trade = null; ev.push({ type: 'tradeClosed', reason: 'rejected' }); }
+      return;
+    }
+    case 'counterTrade': {
+      requireStep(s, 'main');
+      const tr = openTrade(s, p, a.tradeId);
+      const give = cleanHand(a.give), get = cleanHand(a.get);
+      if (!handTotal(give) || !handTotal(get)) fail('A counter-offer needs cards on both sides');
+      if (RESOURCES.some((r) => give[r] > 0 && get[r] > 0)) fail('You cannot trade a resource for the same resource');
+      if (!covers(p.resources, give)) fail('You do not have those resources');
+      tr.rejectedBy = tr.rejectedBy.filter((x) => x !== p.id); tr.accepted = tr.accepted.filter((x) => x.id !== p.id);
+      tr.counters = [...tr.counters.filter((c) => c.from !== p.id), { from: p.id, give, get }];
+      ev.push({ type: 'tradeCountered', player: p.id, tradeId: tr.id, give, get });
+      return;
+    }
+    case 'confirmTrade': {
+      requireTurn(s, p); requireStep(s, 'main');
+      const tr = s.trade;
+      if (!tr || tr.id !== a.tradeId) fail('That trade is no longer open');
+      const t0 = tr!;
+      const who = t0.accepted.find((x) => x.id === a.with) ?? fail('That player has not accepted');
+      const other = getPlayer(s, who.id);
+      const theirs = sumHands(t0.get, who.pick);
+      if (!covers(p.resources, t0.give) || !covers(other.resources, theirs)) fail('One side no longer has the resources');
+      subHand(p.resources, t0.give); subHand(other.resources, theirs); addHand(other.resources, t0.give); addHand(p.resources, theirs);
+      s.trade = null; // consumed exactly once
+      ev.push({ type: 'trade', from: p.id, with: other.id, give: t0.give, get: theirs });
+      return;
+    }
+    case 'acceptCounter': {
+      requireTurn(s, p); requireStep(s, 'main');
+      const tr = s.trade;
+      if (!tr || tr.id !== a.tradeId) fail('That trade is no longer open');
+      const t0 = tr!;
+      const c = t0.counters.find((x) => x.from === a.from) ?? fail('No such counter-offer');
+      const other = getPlayer(s, c.from);
+      if (!covers(p.resources, c.get) || !covers(other.resources, c.give)) fail('One side no longer has the resources');
+      subHand(p.resources, c.get); subHand(other.resources, c.give); addHand(other.resources, c.get); addHand(p.resources, c.give);
+      s.trade = null;
+      ev.push({ type: 'trade', from: p.id, with: other.id, give: c.get, get: c.give });
       return;
     }
     case 'cancelTrade': {
@@ -516,7 +576,7 @@ function handle(s: GameState, p: PlayerState, a: Action, rand: Rand, ev: GameEve
 }
 
 /** Actions a non-active player may legally take. */
-const OFF_TURN: ReadonlySet<Action['type']> = new Set(['discard', 'acceptTrade', 'rejectTrade']);
+const OFF_TURN: ReadonlySet<Action['type']> = new Set(['discard', 'acceptTrade', 'rejectTrade', 'counterTrade']);
 
 /**
  * The single entry point for all state changes. Pure: returns a new state or an error.

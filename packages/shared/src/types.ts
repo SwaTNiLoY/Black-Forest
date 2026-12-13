@@ -73,9 +73,17 @@ export interface TradeOffer {
   id: string;
   from: string;
   to: string[] | null;
+  /** what the proposer gives */
   give: ResourceHand;
+  /** specific cards the proposer asks for */
   get: ResourceHand;
+  /** extra cards of the responder's choice (the "?" card) */
+  getAny: number;
   rejectedBy: string[];
+  /** responders who said yes; `pick` is what they chose to give for the "?" cards */
+  accepted: Array<{ id: string; pick: ResourceHand }>;
+  /** counter-offers: `give` is what the responder gives, `get` what they want in return */
+  counters: Array<{ from: string; give: ResourceHand; get: ResourceHand }>;
 }
 
 export interface GameState {
@@ -121,9 +129,12 @@ export type Action =
   | { type: 'playYearOfPlenty'; resources: [Resource, Resource] }
   | { type: 'playMonopoly'; resource: Resource }
   | { type: 'bankTrade'; give: Resource; get: Resource; times?: number }
-  | { type: 'offerTrade'; give: Partial<ResourceHand>; get: Partial<ResourceHand>; to?: string[] }
-  | { type: 'acceptTrade'; tradeId: string }
+  | { type: 'offerTrade'; give: Partial<ResourceHand>; get: Partial<ResourceHand>; getAny?: number; to?: string[] }
+  | { type: 'acceptTrade'; tradeId: string; pick?: Partial<ResourceHand> }
   | { type: 'rejectTrade'; tradeId: string }
+  | { type: 'counterTrade'; tradeId: string; give: Partial<ResourceHand>; get: Partial<ResourceHand> }
+  | { type: 'confirmTrade'; tradeId: string; with: string }
+  | { type: 'acceptCounter'; tradeId: string; from: string }
   | { type: 'cancelTrade' }
   | { type: 'endTurn' };
 

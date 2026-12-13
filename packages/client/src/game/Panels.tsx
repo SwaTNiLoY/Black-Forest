@@ -199,11 +199,18 @@ function BigDie({ v, rolling, dark }: { v: number; rolling: boolean; dark: boole
   );
 }
 
-export function StatusPill({ text, color, bot, timer }: { text: string; color: string; bot: boolean; timer?: string | null }) {
+function Countdown({ deadline, skew }: { deadline: number; skew: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(t); }, []);
+  const s = Math.max(0, Math.ceil((deadline - (now + skew)) / 1000));
+  return <div className={`pill timer ${s <= 10 ? 'urgent' : ''}`} aria-label="Turn timer">{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}</div>;
+}
+/** The timer ticks inside its own small component, so the rest of the screen is not redrawn every tick. */
+export function StatusPill({ text, color, bot, deadline, skew }: { text: string; color: string; bot: boolean; deadline: number | null; skew: number }) {
   return (
     <div className="status-row">
       <div className="pill"><span className="pill-av"><Avatar color={color} bot={bot} size={34} /></span><span className="pill-text">{text}</span></div>
-      {timer && <div className={`pill timer ${timer <= '0:10' ? 'urgent' : ''}`} aria-label="Turn timer">{timer}</div>}
+      {deadline !== null && <Countdown deadline={deadline} skew={skew} />}
     </div>
   );
 }

@@ -315,7 +315,8 @@ export class Room {
     if (g.step === 'main' && g.trade) {
       const t = g.trade;
       const audience = t.to ?? g.order.filter((x) => x !== t.from);
-      const b = audience.find((x) => this.isAuto(x) && !t.rejectedBy.includes(x) && x !== t.from);
+      const answered = (x: string) => t.rejectedBy.includes(x) || t.accepted.some((a) => a.id === x) || t.counters.some((c) => c.from === x);
+      const b = audience.find((x) => this.isAuto(x) && !answered(x) && x !== t.from);
       if (b) return { id: b };
     }
     return null;

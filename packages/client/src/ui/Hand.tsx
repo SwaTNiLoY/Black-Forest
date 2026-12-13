@@ -1,36 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
 import { RESOURCES, type Resource, type ResourceHand } from '@bf/shared';
-import { play } from '../audio';
 import { RES_NAME } from './format';
-import { ResourceIcon } from './icons';
+import { CardFace, ResourceIcon } from './icons';
 
 interface Float { id: number; r: Resource; n: number }
 /** Resource cards with a floating "+n" whenever a count goes up. */
 export function Hand({ hand, selectable, onSelect, small }: { hand: ResourceHand; selectable?: Partial<Record<Resource, number>>; onSelect?: (r: Resource) => void; small?: boolean }) {
-  const prev = useRef<ResourceHand>(hand);
-  const [floats, setFloats] = useState<Float[]>([]);
-  useEffect(() => {
-    const gained: Float[] = [];
-    for (const r of RESOURCES) if (hand[r] > prev.current[r]) gained.push({ id: Math.random(), r, n: hand[r] - prev.current[r] });
-    prev.current = hand;
-    if (!gained.length) return;
-    play('gain');
-    setFloats((f) => [...f, ...gained]);
-    const t = setTimeout(() => setFloats((f) => f.filter((x) => !gained.includes(x))), 1300);
-    return () => clearTimeout(t);
-  }, [hand]);
   return (
     <div className={`hand ${small ? 'small' : ''}`} role="list" aria-label="Your resources">
       {RESOURCES.map((r) => {
-        const n = hand[r];
-        const sel = selectable?.[r];
+        const sel = selectable?.[r] ?? 0, n = hand[r];
         return (
-          <button key={r} role="listitem" className={`card res-${r} ${n === 0 ? 'empty' : ''}`} disabled={!onSelect} onClick={() => onSelect?.(r)} title={RES_NAME[r]} data-res={r}>
-            <ResourceIcon r={r} size={small ? 22 : 30} />
-            <span className="count">{n}</span>
-            <span className="label">{RES_NAME[r]}</span>
-            {sel ? <span className="sel">−{sel}</span> : null}
-            {floats.filter((f) => f.r === r).map((f) => <span key={f.id} className="float-gain">+{f.n}</span>)}
+          <button key={r} role="listitem" className={`tp-card ${n === 0 ? 'empty' : ''}`} disabled={!onSelect || n - sel <= 0} onClick={() => onSelect?.(r)} title={RES_NAME[r]} data-res={r}>
+            <CardFace res={r} n={n - sel} className="tc" />
+            {sel > 0 ? <span className="sel">−{sel}</span> : null}
           </button>
         );
       })}

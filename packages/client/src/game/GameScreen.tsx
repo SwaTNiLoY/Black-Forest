@@ -1,22 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   covers, hexCorners, hexKey, viewLegalCities, viewLegalRoads, viewLegalSettlements, viewOccupancy,
-  type DevCardType, type GameEnvelope, type Resource,
+  type DevCardType, type GameEnvelope, type Resource, type TradeOffer,
 } from '@bf/shared';
 import { Board, type BoardHandle, type Highlights, type Pending, type PickKind } from '../board/Board';
-import { isMuted, setMuted } from '../audio';
+import { getVolume, play, setVolume } from '../audio';
 import { store, useStore } from '../store';
 import { COLOR_HEX } from '../ui/format';
 import { BookIcon, CardFace, CogIcon, ExpandIcon, InfoIcon } from '../ui/icons';
 import { ActionBar, BankPanel, ChatPanel, Dice, HandBar, LogPanel, NAME_COLOR, PlayerCard, StatusPill } from './Panels';
-import { DiscardModal, Modal, PlentyModal, ResourcePick, TradeBanner, TradeModal, VictoryModal } from './Modals';
+import { DiscardModal, Modal, PlentyModal, ResourcePick, VictoryModal } from './Modals';
+import { RobberPrompt, StealPanel } from './Robber';
+import { TradeOffers, TradePanel } from './Trade';
 
 const COST = { road: { wood: 1, brick: 1 }, settlement: { wood: 1, brick: 1, sheep: 1, wheat: 1 }, city: { wheat: 2, ore: 3 }, dev: { sheep: 1, wheat: 1, ore: 1 } } as const;
 type Mode = 'road' | 'settlement' | 'city' | 'robber' | 'knight' | null;
 interface Flyer { id: number; res: Resource; x: number; y: number; dx: number; dy: number; delay: number }
-
-function useNow(ms = 250) { const [n, setN] = useState(Date.now()); useEffect(() => { const t = setInterval(() => setN(Date.now()), ms); return () => clearInterval(t); }, [ms]); return n; }
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 export function GameScreen({ env, hostId }: { env: GameEnvelope; hostId: string }) {
   const v = env.view;
@@ -24,14 +23,14 @@ export function GameScreen({ env, hostId }: { env: GameEnvelope; hostId: string 
   const chat = useStore((s) => s.chat);
   const skew = useStore((s) => s.skew);
   const code = useStore((s) => s.session?.code);
-  const now = useNow();
   const boardRef = useRef<BoardHandle>(null);
   const [mode, setMode] = useState<Mode>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [victim, setVictim] = useState<string | null>(null);
-  const [modal, setModal] = useState<null | 'trade' | 'plenty' | 'monopoly' | 'settings' | 'rules' | 'info'>(null);
+  const [modal, setModal] = useState<null | 'plenty' | 'monopoly' | 'settings' | 'rules' | 'info'>(null);
+  const [trade, setTrade] = useState<null | { counter?: TradeOffer }>(null);
   const [sheet, setSheet] = useState(false);
-  const [muted, setMut] = useState(isMuted());
+  const [volume, setVol] = useState(getVolume());
   const [flyers, setFlyers] = useState<Flyer[]>([]);
   const [pulse, setPulse] = useState<number | null>(null);
   const me = v.players.find((p) => p.id === v.you)!;
@@ -60,6 +59,7 @@ export function GameScreen({ env, hostId }: { env: GameEnvelope; hostId: string 
         }
       }
     }
+    if (made.some((f) => f.dx !== undefined) && fresh.some((l) => (l.ev as Record<string, any>).gains?.[v.you])) play('gain');
     if (made.length) { setFlyers((f) => [...f, ...made]); setTimeout(() => setFlyers((f) => f.filter((x) => !made.includes(x))), delay + 1300); }
   }, [log, v.you]);
 
@@ -68,6 +68,11 @@ export function GameScreen({ env, hostId }: { env: GameEnvelope; hostId: string 
   const eff: Mode = auto ?? (myTurn && (v.step === 'main' || (v.step === 'roll' && mode === 'knight')) ? mode : null);
   useEffect(() => { setPending(null); setVictim(null); }, [eff, v.version]);
   useEffect(() => { if (!myTurn) setMode(null); }, [myTurn]);
+  // the trade window closes by itself when it no longer applies (turn moved on, or the offer being countered is gone)
+  useEffect(() => {
+    if (!trade) return;
+    if (trade.counter ? v.trade?.id !== trade.counter.id : !(myTurn && v.step === 'main')) setTrade(null);
+  }, [trade, v.trade, v.step, myTurn]);
 
   const hl: Highlights | null = useMemo(() => {
     if (!eff) return null;
@@ -77,16 +82,18 @@ export function GameScreen({ env, hostId }: { env: GameEnvelope; hostId: string 
     return { hexes: v.tiles.map((t) => hexKey(t.q, t.r)).filter((h) => h !== v.robber) };
   }, [eff, v]);
 
-  const onPick = (kind: PickKind, id: string) => {
+  const onPick = useCallback((kind: PickKind, id: string) => {
     setPending(kind === 'vertex' ? { kind: eff === 'city' ? 'city' : 'settlement', id } : kind === 'edge' ? { kind: 'road', id } : { kind: 'robber', id });
     setVictim(null);
-  };
+  }, [eff]);
   const robberCandidates = useMemo(() => {
     if (pending?.kind !== 'robber') return [];
     const occ = viewOccupancy(v), ids = new Set<string>();
     for (const c of hexCorners(pending.id)) { const o = occ.get(c); if (o && o.pid !== v.you) ids.add(o.pid); }
     return [...ids];
   }, [pending, v]);
+
+  const victims = useMemo(() => robberCandidates.map((id) => { const p = v.players.find((x) => x.id === id)!; return { id, name: p.name, color: p.color, bot: !!env.bots[id], count: p.resourceCount }; }), [robberCandidates, v.players, env.bots]);
 
   const confirm = async () => {
     if (!pending) return;
@@ -96,7 +103,7 @@ export function GameScreen({ env, hostId }: { env: GameEnvelope; hostId: string 
     else if (pending.kind === 'city') ok = await store.act({ type: 'buildCity', vertex: pending.id });
     else if (pending.kind === 'road') ok = await store.act(free ? { type: 'setupRoad', edge: pending.id } : { type: 'buildRoad', edge: pending.id });
     else {
-      const vic = robberCandidates.length > 1 ? victim ?? undefined : undefined;
+      const vic = robberCandidates.length > 1 ? victim ?? undefined : robberCandidates[0];
       ok = await store.act(eff === 'knight' ? { type: 'playKnight', hex: pending.id, victim: vic } : { type: 'moveRobber', hex: pending.id, victim: vic });
     }
     if (ok) { setPending(null); setMode(null); }
@@ -121,18 +128,18 @@ export function GameScreen({ env, hostId }: { env: GameEnvelope; hostId: string 
     : v.step === 'robber' ? (myTurn ? 'Move the Robber' : `${cur.name} moves the robber`)
     : v.step === 'roadBuilding' ? (myTurn ? `Place ${v.freeRoads} free road${v.freeRoads === 1 ? '' : 's'}` : `${cur.name} is building roads`)
     : myTurn ? 'Your Turn' : `${cur.name}'s Turn`;
-  const left_s = env.deadline ? Math.max(0, Math.ceil((env.deadline - (now + skew)) / 1000)) : null;
 
-  const confirmBar = pending && (
+  const confirmBar = pending && pending.kind !== 'robber' && (
     <div className="confirm-bar" role="group" aria-label="Confirm placement">
-      <span>{pending.kind === 'robber' ? (eff === 'knight' ? 'Play Knight here?' : 'Move robber here?') : `Build ${pending.kind} here?`}</span>
-      {pending.kind === 'robber' && robberCandidates.length > 1 && (
-        <span className="row wrap">Steal from: {robberCandidates.map((id) => <button key={id} className={`chip btn-chip ${victim === id ? 'on' : ''}`} onClick={() => setVictim(id)}><span className="swatch" style={{ background: colors[id] }} />{names[id]}</button>)}</span>
-      )}
-      <button className="btn primary" onClick={confirm} disabled={pending.kind === 'robber' && robberCandidates.length > 1 && !victim}>Confirm</button>
+      <span>{`Build ${pending.kind} here?`}</span>
+      <button className="btn primary" onClick={confirm}>Confirm</button>
       <button className="btn" onClick={() => setPending(null)}>Cancel</button>
     </div>
   );
+  const robberBusy = (v.step === 'robber' || eff === 'knight');
+  const robberUi = pending?.kind === 'robber'
+    ? <StealPanel victims={victims} selected={victim} onSelect={setVictim} onConfirm={confirm} onCancel={() => setPending(null)} />
+    : robberBusy && v.step !== 'finished' && (v.step === 'robber' || (myTurn && eff === 'knight')) ? <RobberPrompt mine={myTurn} who={cur.name} knight={eff === 'knight'} /> : null;
 
   const order = v.order.map((id) => v.players.find((p) => p.id === id)!);
   const others = order.filter((p) => p.id !== v.you);
@@ -161,18 +168,19 @@ export function GameScreen({ env, hostId }: { env: GameEnvelope; hostId: string 
         </div>
       </div>
 
-      <div className="cg-status"><StatusPill text={pillText} color={colors[v.current]!} bot={!!env.bots[v.current]} timer={left_s !== null ? clock(left_s) : null} /></div>
+      <div className="cg-status"><StatusPill text={pillText} color={colors[v.current]!} bot={!!env.bots[v.current]} deadline={env.deadline} skew={skew} /></div>
       <div className="cg-dice"><Dice dice={v.dice} canRoll={myTurn && v.step === 'roll'} onRoll={() => store.act({ type: 'roll' })} /></div>
 
       <div className="cg-bottom">
-        <HandBar hand={res} devCards={v.yourDevCards} turn={v.turnNumber} canPlay={myTurn && (v.step === 'main' || v.step === 'roll')} played={v.devPlayedThisTurn} onPlay={playDev} />
+        {trade ? <TradePanel env={env} counterTo={trade.counter} onClose={() => setTrade(null)} /> : <HandBar hand={res} devCards={v.yourDevCards} turn={v.turnNumber} canPlay={myTurn && (v.step === 'main' || v.step === 'roll')} played={v.devPlayedThisTurn} onPlay={playDev} />}
         <ActionBar color={colors[v.you]!} mode={eff} enabled={mainTurn}
           afford={{ road: covers(res, COST.road), settlement: covers(res, COST.settlement), city: covers(res, COST.city) && me.settlements.length > 0, dev: covers(res, COST.dev) && v.devDeckCount > 0 }}
-          left={left} onMode={(m) => setMode(eff === m ? null : m)} onBuyDev={() => store.act({ type: 'buyDevCard' })} onTrade={() => setModal('trade')} onEnd={() => store.act({ type: 'endTurn' })} />
+          left={left} onMode={(m) => setMode(eff === m ? null : m)} onBuyDev={() => store.act({ type: 'buyDevCard' })} onTrade={() => setTrade(trade ? null : {})} onEnd={() => store.act({ type: 'endTurn' })} />
       </div>
 
       {confirmBar}
-      <TradeBanner env={env} />
+      {robberUi}
+      <TradeOffers env={env} onCounter={(o) => setTrade({ counter: o })} />
       {v.fog.length > 0 && !pending && <div className="fog-hint">Build next to a cloud to uncover what lies beneath</div>}
 
       <div className="flyers" aria-hidden>
@@ -182,12 +190,11 @@ export function GameScreen({ env, hostId }: { env: GameEnvelope; hostId: string 
       </div>
 
       {v.step === 'discard' && v.discard[v.you] ? <DiscardModal env={env} /> : null}
-      {modal === 'trade' && <TradeModal env={env} onClose={() => setModal(null)} />}
       {modal === 'plenty' && <PlentyModal env={env} onClose={() => setModal(null)} />}
       {modal === 'monopoly' && <ResourcePick title="Monopoly: choose a resource" onClose={() => setModal(null)} onPick={async (r) => { if (await store.act({ type: 'playMonopoly', resource: r })) setModal(null); }} />}
       {modal === 'settings' && (
         <Modal title="Settings" onClose={() => setModal(null)}>
-          <div className="row"><button className="btn" onClick={() => { setMuted(!muted); setMut(!muted); }}>{muted ? '🔇 Sound off' : '🔊 Sound on'}</button></div>
+          <label className="vol-row"><span>{volume === 0 ? '🔇' : '🔊'} Volume</span><input type="range" min="0" max="100" value={Math.round(volume * 100)} aria-label="Volume" onChange={(e) => { const x = Number(e.target.value) / 100; setVolume(x); setVol(x); }} onPointerUp={() => play('build')} /></label>
           <div className="row"><button className="btn" onClick={() => { if (window.confirm('Leave the game? A bot will take over your seat.')) void store.leave(); }}>Leave game</button></div>
         </Modal>
       )}
@@ -203,10 +210,10 @@ export function GameScreen({ env, hostId }: { env: GameEnvelope; hostId: string 
           <ul className="rules">
             <li>Roll two dice. Every hex showing that number pays 1 card to each adjacent settlement and 2 to each city.</li>
             <li>Build roads (wood + brick), settlements (wood + brick + sheep + wheat) and cities (2 wheat + 3 ore). Settlements need one free corner of space between them.</li>
-            <li>Trade with players, or with the bank 4:1 — or 2:1 for wood from a settlement on a wood port.</li>
+            <li>Trade: open the trade window, click the cards you want in the top row and your own cards to offer. Press the players button to offer to everyone (they can accept, decline or counter-offer, and you pick who to trade with), or the bank button to trade 4:1 — or 2:1 for wood with a settlement on a wood port.</li>
             <li>A 7 makes anyone with 8+ cards discard half, and the roller moves the robber and steals a card.</li>
             <li>Longest Road (5+) and Largest Army (3+ knights) are worth 2 points each. Victory-point cards stay hidden until you win.</li>
-            <li><b>The fog:</b> build a road or settlement next to a cloud to uncover the hex beneath it — it may hold land, or just sea.</li>
+            <li><b>The fog:</b> you can’t build a settlement next to a cloud. Build a road along the edge beside it and the cloud lifts, uncovering the hex beneath — land or just sea. Then the corners next to it open up.</li>
           </ul>
         </Modal>
       )}

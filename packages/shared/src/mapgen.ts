@@ -4,21 +4,19 @@ import { hexEdgeKey, hexKey, hexNeighbors } from './geometry';
 import { mulberry32, shuffle } from './rng';
 
 /**
- * BLACK FOREST – the visible part of the map is fixed (a ring of forest around a lake with a desert island and
- * six 2:1 wood ports). Everything around it is fog: each fog hex hides land or sea (decided by the map seed on the
+ * BLACK FOREST – at the start only the ring of forest (24 hexes), the desert island and the lake with its six 2:1 wood
+ * ports are visible. Everything around it is fog: each fog hex hides land or sea (decided by the map seed on the
  * server) and is revealed when a road or settlement is built next to it.
  * Coordinates are axial (q, r), pointy-top, centre = desert at (0,0).
  */
 export const FOREST_VISIBLE: ReadonlyArray<readonly [number, number, TerrainType, number | null]> = [
-  [2, -4, 'fields', 9],
   [1, -3, 'forest', 8], [2, -3, 'forest', 12],
-  [-1, -2, 'forest', 6], [0, -2, 'forest', 3], [1, -2, 'forest', 9], [2, -2, 'forest', 5], [3, -2, 'forest', 2], [4, -2, 'pasture', 6],
+  [-1, -2, 'forest', 6], [0, -2, 'forest', 3], [1, -2, 'forest', 9], [2, -2, 'forest', 5], [3, -2, 'forest', 2],
   [-2, -1, 'forest', 4], [-1, -1, 'forest', 5], [2, -1, 'forest', 4], [3, -1, 'forest', 6],
   [-2, 0, 'forest', 8], [0, 0, 'desert', null], [2, 0, 'forest', 9],
   [-3, 1, 'forest', 10], [-2, 1, 'forest', 9], [1, 1, 'forest', 11], [2, 1, 'forest', 4],
   [-3, 2, 'forest', 5], [-2, 2, 'forest', 4], [-1, 2, 'forest', 10], [0, 2, 'forest', 5], [1, 2, 'forest', 10],
-  [-3, 3, 'mountains', 8], [-2, 3, 'forest', 5], [-1, 3, 'forest', 9],
-  [-3, 4, 'pasture', 9],
+  [-2, 3, 'forest', 5], [-1, 3, 'forest', 9],
 ];
 /** the six water hexes around the desert island; each holds a 2:1 wood port on the edge facing away from the centre */
 export const FOREST_LAKE: ReadonlyArray<readonly [number, number, number]> = [

@@ -28,8 +28,11 @@ export function chooseBotAction(s: GameState, pid: string, rand: Rand): Action |
     return { type: 'discard', resources: h };
   }
   if (s.current !== pid) {
-    if (s.step === 'main' && s.trade && s.trade.from !== pid && (!s.trade.to || s.trade.to.includes(pid))) {
-      return covers(p.resources, s.trade.get) && rand() < 0.5 ? { type: 'acceptTrade', tradeId: s.trade.id } : { type: 'rejectTrade', tradeId: s.trade.id };
+    const tr = s.trade;
+    if (s.step === 'main' && tr && tr.from !== pid && (!tr.to || tr.to.includes(pid)) && !tr.rejectedBy.includes(pid) && !tr.accepted.some((a) => a.id === pid)) {
+      const pick = autoPick(p.resources, tr.give, tr.getAny);
+      const ok = pick && covers(p.resources, addHands(tr.get, pick));
+      return ok && rand() < 0.5 ? { type: 'acceptTrade', tradeId: tr.id, ...(tr.getAny ? { pick } : {}) } : { type: 'rejectTrade', tradeId: tr.id };
     }
     return null;
   }
@@ -77,6 +80,20 @@ export function chooseBotAction(s: GameState, pid: string, rand: Rand): Action |
     if (edges.length) return { type: 'buildRoad', edge: pickOf(explore.length && rand() < 0.7 ? explore : edges, rand) };
   }
   return { type: 'endTurn' };
+}
+
+const addHands = (a: ResourceHand, b: ResourceHand): ResourceHand => { const o = { ...a }; for (const r of RESOURCES) o[r] += b[r]; return o; };
+/** What a responder gives for the "?" cards: the resources they hold most of, never one the proposer is offering. */
+export function autoPick(hand: ResourceHand, offered: ResourceHand, n: number): ResourceHand | null {
+  const out: ResourceHand = { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+  if (n <= 0) return out;
+  const left = { ...hand };
+  for (let i = 0; i < n; i++) {
+    const r = RESOURCES.filter((x) => offered[x] === 0 && left[x] > 0).sort((a, b) => left[b] - left[a])[0];
+    if (!r) return null;
+    left[r]--; out[r]++;
+  }
+  return out;
 }
 
 function knightAction(s: GameState, pid: string, rand: Rand, forced = false): Action {

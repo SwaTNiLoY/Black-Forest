@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { edgeKey, hexCenter, hexCorners, hexDistance, hexKey } from '@bf/shared';
+import { edgeEnds, viewLegalRoads, viewLegalSettlements } from '@bf/shared';
 import { boot } from './helpers';
 
 let ctx: Awaited<ReturnType<typeof boot>>;
@@ -72,9 +72,8 @@ describe('in-game networking', () => {
     expect(a.lobby!.members[0]!.color).toBe(a.game!.view.players[0]!.color); // lobby colours preserved
     expect(JSON.stringify(a.game)).not.toContain('"island":"i1"');
     // out of turn / wrong phase / duplicate / invalid location
-    const tiles = a.game!.view.tiles;
-    const t0 = tiles[0]!, far = tiles.find((t) => hexDistance(hexKey(t.q, t.r), hexKey(t0.q, t0.r)) >= 3)!;
-    const v0 = hexCorners(hexKey(t0.q, t0.r))[0]!, e0 = edgeKey(v0, hexCorners(hexKey(t0.q, t0.r))[1]!);
+    const v0 = viewLegalSettlements(a.game!.view)[0]!;
+    const e0 = viewLegalRoads({ ...a.game!.view, step: 'setupRoad', players: a.game!.view.players.map((p) => (p.id === a.game!.view.you ? { ...p, settlements: [v0] } : p)) })[0]!;
     expect((await b.act({ type: 'setupSettlement', vertex: v0 })).error).toMatch(/turn/);
     expect((await a.act({ type: 'roll' })).error).toMatch(/Not allowed/);
     expect((await a.act({ type: 'setupSettlement', vertex: '999,999' })).error).toMatch(/Invalid/);
@@ -88,7 +87,6 @@ describe('in-game networking', () => {
     await a.until(() => a.game!.view.current === b.session!.playerId && a.game!.view.version === b.game!.view.version);
     // events are logged
     expect(b.events.some((e) => e.ev.type === 'buildSettlement')).toBe(true);
-    void far; void hexCenter;
   });
 
   it('restores state after reconnect, rejects bad tokens and kicks duplicate tabs', async () => {
@@ -96,10 +94,10 @@ describe('in-game networking', () => {
     const bs = b.session!;
     b.socket.close();
     await a.until(() => a.game!.connected[bs.playerId] === false);
-    const t0 = a.game!.view.tiles[0]!;
-    const v0 = hexCorners(hexKey(t0.q, t0.r))[0]!;
+    const v0 = viewLegalSettlements(a.game!.view)[0]!;
     await a.act({ type: 'setupSettlement', vertex: v0 });
-    await a.act({ type: 'setupRoad', edge: edgeKey(v0, hexCorners(hexKey(t0.q, t0.r))[1]!) });
+    const g1 = await a.until(() => (a.game!.view.step === 'setupRoad' ? a.game! : null));
+    await a.act({ type: 'setupRoad', edge: viewLegalRoads(g1.view)[0]! });
     const b2 = ctx.client(); await b2.ready();
     expect((await b2.call('room:rejoin', { code, playerId: bs.playerId, token: 'wrong' })).ok).toBe(false);
     expect((await b2.call('room:rejoin', { code, playerId: bs.playerId, token: bs.token })).ok).toBe(true);
@@ -153,7 +151,7 @@ describe('persistence', () => {
     const a = ctx.client(); const r = await a.create('Alice', { maxPlayers: 2, shuffleOrder: false });
     await a.call('room:addBot'); await a.call('room:start');
     const before = await a.until(() => a.game);
-    const t0 = before.view.tiles[0]!; const v0 = hexCorners(hexKey(t0.q, t0.r))[0]!;
+    const v0 = viewLegalSettlements(before.view)[0]!;
     await a.act({ type: 'setupSettlement', vertex: v0 });
     await new Promise((res) => setTimeout(res, 700));
     const sess = a.session!;

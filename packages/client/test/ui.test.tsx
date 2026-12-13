@@ -7,7 +7,7 @@ import {
 import { Board } from '../src/board/Board';
 import { GameScreen } from '../src/game/GameScreen';
 import { ChatPanel, LogPanel } from '../src/game/Panels';
-import { TradeModal, VictoryModal } from '../src/game/Modals';
+import { VictoryModal } from '../src/game/Modals';
 import { Lobby } from '../src/screens/Lobby';
 import { store } from '../src/store';
 import { COLOR_HEX, describe as describeEvent } from '../src/ui/format';
@@ -30,8 +30,9 @@ describe('Board', () => {
   it('draws only revealed land, covers every hidden hex in identical fog and never exposes hidden terrain', () => {
     const s = game(4, 5);
     const { container } = render(<Board view={getView(s, 'p0')} colors={colorsOf(s)} />);
-    expect(container.querySelectorAll('[data-hex]').length).toBe(29); // the exact Black Forest ring
-    expect(container.querySelectorAll('[data-fog]').length).toBe(26);
+    expect(container.querySelectorAll('[data-hex]').length).toBe(25); // 24 forests + the desert island; everything else is under cloud
+    expect(container.querySelectorAll('[data-fog]').length).toBe(30);
+    expect([...container.querySelectorAll('[data-hex]')].every((h) => ['forest', 'desert'].includes(h.getAttribute('data-terrain')!))).toBe(true);
     expect(container.querySelectorAll('[data-port]').length).toBe(6);
     const hiddenKeys = s.map.tiles.filter((t) => t.island !== 'main').map((t) => `${t.q},${t.r}`);
     for (const k of hiddenKeys) expect(container.querySelector(`[data-hex="${k}"]`)).toBeNull();
@@ -150,26 +151,7 @@ describe('GameScreen', () => {
   });
 });
 
-describe('Trade and victory', () => {
-  it('blocks same-resource trades and shows bank rates', () => {
-    let s = toMain(game(3, 4)); s = { ...s, step: 'main', players: s.players.map((p) => (p.id === s.current ? { ...p, resources: { wood: 5, brick: 0, sheep: 0, wheat: 0, ore: 0 } } : p)) };
-    const act = vi.spyOn(store, 'act').mockResolvedValue(true);
-    render(<TradeModal env={envOf(s)} onClose={() => {}} />);
-    const propose = screen.getByText('Propose trade') as HTMLButtonElement;
-    expect(propose.disabled).toBe(true);
-    fireEvent.click(screen.getAllByLabelText('more wood')[0]!); // give 1 wood
-    fireEvent.click(screen.getAllByLabelText('more wood')[1]!); // want 1 wood
-    expect(screen.getByText(/same resource/)).toBeTruthy(); expect(propose.disabled).toBe(true);
-    fireEvent.click(screen.getAllByLabelText('less wood')[1]!);
-    fireEvent.click(screen.getAllByLabelText('more ore')[1]!);
-    expect(propose.disabled).toBe(false); fireEvent.click(propose);
-    expect(act).toHaveBeenCalledWith({ type: 'offerTrade', give: { wood: 1 }, get: { ore: 1 } });
-    fireEvent.click(screen.getByText('Bank & ports'));
-    expect(screen.getByText(/Wood 4:1/)).toBeTruthy();
-    fireEvent.click(screen.getByText(/Trade 4 for 1/));
-    expect(act).toHaveBeenLastCalledWith({ type: 'bankTrade', give: 'wood', get: 'ore', times: 1 });
-  });
-
+describe('Victory', () => {
   it('shows final scores and a host-only rematch', () => {
     let s = toMain(game(3, 4)); s = { ...s, step: 'finished', winner: 'p1' };
     const rematch = vi.spyOn(store, 'rematch').mockResolvedValue({ ok: true });

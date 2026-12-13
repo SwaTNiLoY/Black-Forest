@@ -1,16 +1,10 @@
 import type { Resource } from '@bf/shared';
 import type { ReactNode } from 'react';
 import { shade } from '../board/art';
-/** Original resource icons, 24x24. */
+import { CARD_IMG, ICON_IMG } from './cardArt';
+/** Resource emblem (round crop of the supplied card art). */
 export function ResourceIcon({ r, size = 20 }: { r: Resource; size?: number }) {
-  const p = { width: size, height: size, viewBox: '0 0 24 24', 'aria-label': r, role: 'img' as const };
-  switch (r) {
-    case 'wood': return (<svg {...p}><rect x="10.5" y="16" width="3" height="6" rx="1" fill="#7a4a24" /><path d="M12 2l6 8h-3l4 6H5l4-6H6z" fill="#2f8f4e" stroke="#1b5c31" strokeWidth="1" strokeLinejoin="round" /></svg>);
-    case 'brick': return (<svg {...p}><rect x="2" y="5" width="20" height="14" rx="2" fill="#c4562f" stroke="#8a361a" strokeWidth="1.2" /><path d="M2 12h20M8 5v7M16 12v7M12 5v0" stroke="#e9a07f" strokeWidth="1.2" /></svg>);
-    case 'sheep': return (<svg {...p}><g fill="#f4f1ea" stroke="#9aa0a6" strokeWidth="1"><circle cx="8" cy="10" r="4" /><circle cx="13" cy="8.5" r="4" /><circle cx="16" cy="12" r="3.6" /><circle cx="10" cy="13" r="4" /></g><ellipse cx="19" cy="12" rx="3" ry="3.4" fill="#3a3a40" /><path d="M8 17v4M14 17v4" stroke="#3a3a40" strokeWidth="1.6" strokeLinecap="round" /></svg>);
-    case 'wheat': return (<svg {...p}><path d="M12 22V8" stroke="#a9781d" strokeWidth="1.6" strokeLinecap="round" /><g fill="#f0c43f" stroke="#b78a1c" strokeWidth=".8"><ellipse cx="12" cy="5" rx="2" ry="3.2" /><ellipse cx="8.6" cy="9" rx="2" ry="3.2" transform="rotate(-25 8.6 9)" /><ellipse cx="15.4" cy="9" rx="2" ry="3.2" transform="rotate(25 15.4 9)" /><ellipse cx="8.8" cy="14" rx="2" ry="3.2" transform="rotate(-25 8.8 14)" /><ellipse cx="15.2" cy="14" rx="2" ry="3.2" transform="rotate(25 15.2 14)" /></g></svg>);
-    case 'ore': return (<svg {...p}><path d="M3 18l5-11 4 5 3-7 6 13z" fill="#8791a0" stroke="#4d5664" strokeWidth="1.2" strokeLinejoin="round" /><path d="M8 7l-2.2 4.8L8 11l2 1zM15 5l-1.6 4.4 1.6-.5 1.4 1.1z" fill="#dfe6ee" /></svg>);
-  }
+  return <img src={ICON_IMG[r]} width={size} height={size} alt={r} draggable={false} className="res-ico" style={{ borderRadius: '50%', display: 'inline-block', verticalAlign: 'middle' }} />;
 }
 
 export const DevIcon = ({ type, size = 22 }: { type: string; size?: number }) => {
@@ -24,13 +18,11 @@ export const CARD_COLORS: Record<Resource, [string, string, string]> = {
   wheat: ['#f6c452', '#dea02a', '#a97514'], ore: ['#b9c9c2', '#94a79f', '#667871'],
 };
 
-/** A resource card face (portrait). `n` shows a count badge. */
+/** A resource card (the supplied artwork). `n` shows a count badge. */
 export function CardFace({ res, n, className = '' }: { res: Resource; n?: number; className?: string }) {
-  const [a, b, edge] = CARD_COLORS[res];
   return (
-    <span className={`cardface ${className}`} style={{ background: `linear-gradient(${a}, ${b})`, borderColor: edge }} data-card={res}>
-      <span className="cf-top" style={{ background: shade(edge, 0.1) }} />
-      <ResourceIcon r={res} size={30} />
+    <span className={`cardface img ${className}`} data-card={res}>
+      <img src={CARD_IMG[res]} alt={res} draggable={false} />
       {n !== undefined && <span className="cf-count">{n}</span>}
     </span>
   );
@@ -43,18 +35,13 @@ export function UnknownCard({ n, className = '' }: { n?: number; className?: str
     </span>
   );
 }
-/** Development card back (purple with hammer) or front when `type` is given. */
+const DEV_LABEL: Record<string, string> = { knight: 'Knight', roadBuilding: 'Roads', yearOfPlenty: 'Plenty', monopoly: 'Monopoly', victoryPoint: '+1 VP' };
+/** Development card (the supplied artwork); `type` adds a label ribbon, no type shows the plain back. */
 export function DevFace({ type, n, className = '' }: { type?: string; n?: number; className?: string }) {
-  const front: Record<string, ReactNode> = {
-    knight: <svg viewBox="0 0 32 32" width="64%"><path d="M16 3l10 5v8c0 6-5 10-10 13C11 26 6 22 6 16V8z" fill="#e9e2ff" stroke="#3b2a78" strokeWidth="1.6" /><path d="M16 9v14M10 14h12" stroke="#3b2a78" strokeWidth="2.4" strokeLinecap="round" /></svg>,
-    roadBuilding: <svg viewBox="0 0 32 32" width="64%"><path d="M4 26L13 4h6l9 22z" fill="#e9e2ff" stroke="#3b2a78" strokeWidth="1.6" strokeLinejoin="round" /><path d="M16 8v4M16 15v4M16 22v3" stroke="#3b2a78" strokeWidth="2" strokeLinecap="round" /></svg>,
-    yearOfPlenty: <svg viewBox="0 0 32 32" width="64%"><rect x="5" y="13" width="22" height="14" rx="2" fill="#e9e2ff" stroke="#3b2a78" strokeWidth="1.6" /><path d="M16 13v14M5 19h22" stroke="#3b2a78" strokeWidth="1.6" /><path d="M16 13c-5-8-11-2-5 0M16 13c5-8 11-2 5 0" fill="none" stroke="#3b2a78" strokeWidth="1.8" /></svg>,
-    monopoly: <svg viewBox="0 0 32 32" width="64%"><path d="M4 24l2-14 7 6 3-9 3 9 7-6 2 14z" fill="#f3d86a" stroke="#3b2a78" strokeWidth="1.6" strokeLinejoin="round" /></svg>,
-    victoryPoint: <svg viewBox="0 0 32 40" width="66%"><text x="16" y="12" textAnchor="middle" fontSize="12" fontWeight="900" fill="#fff">+1</text><path d="M8 15h16v5c0 5-3 8-8 9-5-1-8-4-8-9z" fill="#dbe9ff" stroke="#fff" strokeWidth="1.2" /><path d="M16 29v4M11 35h10" stroke="#fff" strokeWidth="2" strokeLinecap="round" /><path d="M16 17l1.6 3.2 3.4.5-2.5 2.4.6 3.4L16 24.8l-3.1 1.7.6-3.4-2.5-2.4 3.4-.5z" fill="#6a49b5" /></svg>,
-  };
   return (
-    <span className={`cardface dev ${className}`} data-dev={type}>
-      {type ? front[type] : (<svg viewBox="0 0 32 32" width="64%"><circle cx="16" cy="16" r="13" fill="#7fd0f2" stroke="#fff" strokeWidth="2" /><path d="M3 22q13-14 26 0v-6H3z" fill="#7bc65a" opacity=".85" /><path d="M10 25L21 9" stroke="#7a4a1f" strokeWidth="3.2" strokeLinecap="round" /><path d="M18 8l6 4-3 3z" fill="#9aa0a6" stroke="#555" strokeWidth="1" /></svg>)}
+    <span className={`cardface img dev ${className}`} data-dev={type}>
+      <img src={CARD_IMG.dev} alt="development card" draggable={false} />
+      {type && <span className={`dev-label ${type === 'victoryPoint' ? 'vp' : ''}`}>{DEV_LABEL[type]}</span>}
       {n !== undefined && <span className="cf-count">{n}</span>}
     </span>
   );
@@ -104,3 +91,22 @@ export const MiniDie = ({ v }: { v: number }) => {
   const P: Record<number, number[][]> = { 1: [[0, 0]], 2: [[-1, -1], [1, 1]], 3: [[-1, -1], [0, 0], [1, 1]], 4: [[-1, -1], [1, -1], [-1, 1], [1, 1]], 5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]], 6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]] };
   return <svg viewBox="-12 -12 24 24" width="22" height="22" className="mini-die" aria-label={`die ${v}`}><rect x="-11" y="-11" width="22" height="22" rx="4" fill="#e9eef3" stroke="#3b4350" strokeWidth="1.5" />{P[v]!.map(([x, y], i) => <circle key={i} cx={x! * 5.2} cy={y! * 5.2} r="1.9" fill="#222" />)}</svg>;
 };
+
+/* ===================================================================== trade window icons */
+export const GroupIcon = ({ size = 34 }: { size?: number }) => (
+  <svg viewBox="0 0 48 40" width={size} height={size * 0.83} aria-label="players"><g fill="#fff" stroke="#6d7a86" strokeWidth="1.6"><circle cx="24" cy="11" r="7" /><path d="M10 35c0-10 6-15 14-15s14 5 14 15z" /><circle cx="9" cy="17" r="5.5" /><path d="M0 34c0-8 4-12 9-12 2 0 3.5.5 5 1.6-2.4 3-3.6 6.4-3.6 10.4z" /><circle cx="39" cy="17" r="5.5" /><path d="M48 34c0-8-4-12-9-12-2 0-3.5.5-5 1.6 2.4 3 3.6 6.4 3.6 10.4z" /></g></svg>
+);
+export const ArrowIcon = ({ dir, color }: { dir: 'up' | 'down'; color: string }) => (
+  <svg viewBox="0 0 24 30" width="22" height="28" aria-hidden style={{ transform: dir === 'up' ? 'none' : 'rotate(180deg)' }}><path d="M12 2L2 14h6v14h8V14h6z" fill={color} stroke="#1b3a22" strokeWidth="1.6" strokeLinejoin="round" /></svg>
+);
+export const CloseIcon = () => (<svg viewBox="0 0 32 32" width="62%" aria-hidden><path d="M7 7l18 18M25 7L7 25" stroke="#e24b3f" strokeWidth="6" strokeLinecap="round" /><path d="M7 7l18 18M25 7L7 25" stroke="#fff" strokeWidth="2" strokeLinecap="round" opacity=".5" /></svg>);
+export const CheckBadge = () => (<svg viewBox="0 0 20 20" width="1.1em" height="1.1em" className="check-badge" aria-hidden><path d="M3 10.5l4.5 4.5L17 5" fill="none" stroke="#fff" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" /><path d="M3 10.5l4.5 4.5L17 5" fill="none" stroke="#2a9d4a" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>);
+export const BankBuildingIcon = () => (
+  <svg viewBox="0 0 56 56" width="62%" aria-hidden><path d="M28 5L5 17v4h46v-4z" fill="#8fb4c4" stroke="#3b5e6e" strokeWidth="1.8" strokeLinejoin="round" /><rect x="7" y="21" width="42" height="4" fill="#a9c9d6" stroke="#3b5e6e" strokeWidth="1.3" /><g fill="#9bbccb" stroke="#3b5e6e" strokeWidth="1.3"><rect x="10" y="26" width="6" height="18" /><rect x="22" y="26" width="6" height="18" /><rect x="34" y="26" width="6" height="18" /></g><rect x="5" y="44" width="46" height="6" rx="1" fill="#8fb4c4" stroke="#3b5e6e" strokeWidth="1.5" /></svg>
+);
+export const AnyCard = ({ n, className = '' }: { n?: number; className?: string }) => (
+  <span className={`cardface unknown ${className}`} data-card="any" title="Any card — the other player chooses">
+    <svg viewBox="0 0 24 30" width="62%" aria-hidden><text x="12" y="25" textAnchor="middle" fontSize="28" fontWeight="900" fill="#cfe0ff" stroke="#1d3d99" strokeWidth=".6">?</text></svg>
+    {n !== undefined && <span className="cf-count">{n}</span>}
+  </span>
+);

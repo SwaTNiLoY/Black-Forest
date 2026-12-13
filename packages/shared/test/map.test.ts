@@ -3,21 +3,19 @@ import { FOREST_LAKE, FOREST_VISIBLE, generateMap, getBoard, getView, hexEdgeKey
 import { newGame } from './helpers';
 
 describe('Black Forest map (exact layout)', () => {
-  it('reproduces the original visible board', () => {
+  it('starts with only the forest ring, the desert island and the lake visible', () => {
     const m = generateMap(4, 1);
     const main = m.tiles.filter((t) => t.island === 'main');
-    expect(main.length).toBe(29);
-    const count = (terr: string) => main.filter((t) => t.terrain === terr).length;
-    expect(count('forest')).toBe(24); expect(count('pasture')).toBe(2); expect(count('fields')).toBe(1); expect(count('mountains')).toBe(1); expect(count('desert')).toBe(1);
+    expect(main.length).toBe(25);
+    expect(main.filter((t) => t.terrain === 'forest').length).toBe(24);
+    expect(main.filter((t) => t.terrain === 'desert').length).toBe(1);
+    expect(main.every((t) => t.terrain === 'forest' || t.terrain === 'desert')).toBe(true); // wheat/sheep/ore start under clouds
     const at = (q: number, r: number) => main.find((t) => t.q === q && t.r === r)!;
     expect(at(0, 0).terrain).toBe('desert');
-    expect(at(2, -4)).toMatchObject({ terrain: 'fields', number: 9 });
-    expect(at(4, -2)).toMatchObject({ terrain: 'pasture', number: 6 });
-    expect(at(-3, 3)).toMatchObject({ terrain: 'mountains', number: 8 });
-    expect(at(-3, 4)).toMatchObject({ terrain: 'pasture', number: 9 });
     expect(at(-2, 0)).toMatchObject({ terrain: 'forest', number: 8 });
+    expect(at(1, -3)).toMatchObject({ terrain: 'forest', number: 8 });
+    for (const [q, r] of [[2, -4], [4, -2], [-3, 3], [-3, 4]]) expect(main.some((t) => t.q === q && t.r === r)).toBe(false);
     expect(m.startRobber).toBe('0,0');
-    // the lake: six water hexes around the desert, no land there
     for (const [q, r] of FOREST_LAKE) expect(m.tiles.some((t) => t.q === q && t.r === r)).toBe(false);
   });
   it('is the same visible board for every seed and player count', () => {
@@ -33,10 +31,10 @@ describe('Black Forest map (exact layout)', () => {
     expect(m.ports[0]!.edge).toBe(hexEdgeKey(hexKey(0, -1), 5));
   });
   it('fills the fog (26 hexes for 2–4 players, more rings for bigger tables)', () => {
-    for (const [n, expected] of [[2, 26], [4, 26], [5, 56], [6, 56], [7, 92], [8, 92]] as const) {
+    for (const [n, expected] of [[2, 30], [4, 30], [5, 60], [6, 60], [7, 96], [8, 96]] as const) {
       const m = generateMap(n, 3);
       expect(m.islands.filter((i) => i.hidden).length).toBe(expected);
-      expect(hexesWithin(fogRadiusFor(n)).length - 35).toBe(expected);
+      expect(hexesWithin(fogRadiusFor(n)).length - 31).toBe(expected);
       for (const i of m.islands.filter((x) => x.hidden)) expect(i.fogHexes).toHaveLength(1);
     }
   });

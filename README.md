@@ -61,7 +61,8 @@ packages/client   React + Vite SVG client (lobby, board, trading, dev cards, log
 * **Server-authoritative.** All state changes go through `applyAction(state, playerId, action, rand)` in the shared engine; the server supplies a CSPRNG (`crypto.randomInt`) for dice, card draws and steals. Clients only send intents.
 * **Fog of war.** The full map exists only in server memory. `getView()` is the only thing sent to a client: revealed tiles plus one opaque cloud per hidden hex (land and sea clouds are identical). Revealing a hex is one event delivered to everyone; its terrain/number were fixed at game creation and never change.
 * **Client legality hints** (`viewLegal*`) are computed from the filtered view and are tested to match the engine exactly; the server still re-validates every action.
-* **The map:** the visible Black Forest board is fixed (`FOREST_VISIBLE` in `packages/shared/src/mapgen.ts`: 24 forest, 2 pasture, 1 wheat, 1 ore, the desert island and 6 lake ports). The map seed only decides what is hidden in the fog (brick/wheat/ore are plentiful there; the ring itself has no brick). Fog reaches 4 hexes from the desert for 2–4 players (26 clouds), 5 for 5–6 players, 6 for 7–8 players. Bank supply (19/24/30 per resource) and development deck (25/34/43) scale too (`supplyFor`).
+* **The map:** at the start only the 24 forest hexes, the desert island and the lake with its six 2:1 wood ports are visible (`FOREST_VISIBLE` in `packages/shared/src/mapgen.ts`). Everything else is under a cloud: 30 clouds for 2–4 players, 60 for 5–6, 96 for 7–8. The map seed decides what each cloud hides (about 16–34% sea, the rest land weighted toward brick, wheat, ore and sheep). Bank supply (19/24/30 per resource) and development deck (25/34/43) scale with the table.
+* **Fog rules:** no settlement may touch a cloud, in setup or later. A road along the edge beside a cloud lifts it (and any other cloud that road touches); then the corners next to it open up. The desert island is not buildable. Because the ring then holds only about 15 settlements, a player at a 7–8 player table who has no legal corner left during the *opening placement* may settle at the cloud's edge (settling there lifts the cloud), so setup can never get stuck.
 * **Persistence:** `RoomStore` interface (`packages/server/src/store.ts`) – file store included; implement it with Redis/Postgres for multi-instance deployments.
 * **Disconnects:** seat state is kept; after the reconnect window a bot plays; reconnecting with the saved token (localStorage) takes control back. A second tab takes over and the first is kicked.
 
@@ -72,13 +73,16 @@ Server→client: `lobby`, `game` (`{view, connected, botControlled, deadline, se
 
 ## Tests
 ```bash
-npm test             # engine (32) + server over real sockets (9) + client UI/E2E (19)
+npm test             # engine (36) + server over real sockets (9) + client UI/E2E (33)
 npm run typecheck
 ```
 Covered: setup order and distance rule, production (settlement 1 / city 2 / robber block / bank shortage), costs, discards and robber, trades (atomic, validated, single-use), bank/port rates, all development cards and their restrictions, Longest Road (including cuts) and Largest Army, victory target, hidden VP cards, fog (no leakage, reveal consistency, building on revealed land), full 2–8 player games played by bots, lobby/limits, reconnection, duplicate tabs, timers, persistence, and the React UI driven against the real server.
 
+## Trading
+Open the trade window from the bottom bar. Click cards in the top row to ask for them (the `?` card means "any card — you choose"), click your own cards to offer them. The two rows show what you get and what you give; your hand shrinks as cards move. Then press the **players** button to offer to everyone, or the **bank** button to trade 4:1 (3:1 / 2:1 with a port); **✕** closes the window. Opponents can accept, decline or counter-offer; you see every answer and choose who to trade with. Offers are validated by the server and execute atomically, exactly once.
+
 ## Interface
-The in-game screen follows the familiar online-Catan layout: ocean-blue stage with the board, log and chat top right, bank stacks, one card per player (avatar with victory points, resource cards, development cards, knights, longest road), your hand and the build/trade/end-turn buttons along the bottom, a turn pill with timer, large dice and a settings/rules/fullscreen/info column top left. All artwork is original vector art drawn for this project. Animations: the robber glides and hops, new pieces pop in and roads draw themselves, rolled numbers pulse, resource cards fly from producing hexes to their owner, clouds lift.
+The in-game screen follows the familiar online-Catan layout (card art supplied by the project owner): ocean-blue stage with the board, log and chat top right, bank stacks, one card per player (avatar with victory points, resource cards, development cards, knights, longest road), your hand and the build/trade/end-turn buttons along the bottom, a turn pill with timer, large dice and a settings/rules/fullscreen/info column top left. All artwork is original vector art drawn for this project. The robber has its own panels (choose a hex, then choose whom to steal from). Sound is soft synthesized tones played one at a time with a volume slider. Animations: the robber glides and hops, new pieces pop in and roads draw themselves, rolled numbers pulse, resource cards fly from producing hexes to their owner, clouds lift.
 
 ## Known limitations
 * No special build phase for 5–8 players yet; 8-player balance (bank supply, map size, game length) is reasoned but needs human playtesting.

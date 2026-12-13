@@ -3,6 +3,20 @@ import { io, type Socket } from 'socket.io-client';
 import type { Action, ChatMessage, GameEnvelope, LobbyView, LogEntry, RoomSettings } from '@bf/shared';
 import { play } from './audio';
 
+/** Structural sharing: keep the previous object wherever the new data is deeply equal, so memoised UI can skip work. */
+export function reuse<T>(prev: T, next: T): T {
+  if (prev === next || prev === undefined || prev === null || next === null || typeof prev !== 'object' || typeof next !== 'object') return next;
+  if (Array.isArray(prev) !== Array.isArray(next)) return next;
+  if (Array.isArray(next)) {
+    const p = prev as unknown as unknown[], out = (next as unknown[]).map((x, i) => reuse(p[i], x));
+    return (out.length === p.length && out.every((x, i) => x === p[i]) ? prev : out) as T;
+  }
+  const p = prev as Record<string, unknown>, n = next as Record<string, unknown>, keys = Object.keys(n), out: Record<string, unknown> = {};
+  let same = keys.length === Object.keys(p).length;
+  for (const k of keys) { out[k] = reuse(p[k], n[k]); if (out[k] !== p[k]) same = false; }
+  return (same ? prev : out) as T;
+}
+
 export interface Session { code: string; playerId: string; token: string }
 export interface Toast { id: number; text: string; kind: 'error' | 'info' }
 export interface AppState {
@@ -51,8 +65,9 @@ class Store {
     s.on('kicked', (k: { reason: string }) => { this.set({ kicked: k.reason, lobby: null, game: null }); });
   }
 
-  private onGame(g: GameEnvelope) {
+  private onGame(raw: GameEnvelope) {
     const prev = this.state.game;
+    const g: GameEnvelope = prev ? { ...raw, view: reuse(prev.view, raw.view), connected: reuse(prev.connected, raw.connected), bots: reuse(prev.bots, raw.bots), botControlled: reuse(prev.botControlled, raw.botControlled) } : raw;
     const log = g.reset ? g.events : g.events.length ? [...this.state.log, ...g.events].slice(-300) : this.state.log;
     const skew = g.serverTime - Date.now();
     let lastReveal = this.state.lastReveal;
@@ -109,7 +124,6 @@ class Store {
   async act(action: Action) {
     const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
     const r = await this.withToast(this.call('game:action', { id, action }));
-    if (r.ok) play('click');
     return r.ok;
   }
   dismissKick() { save(null); this.set({ kicked: null, session: null }); }

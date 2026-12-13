@@ -119,20 +119,55 @@ describe('robber and discards', () => {
 });
 
 describe('trading', () => {
-  it('is atomic, validated and single-use', () => {
-    let s = fresh(3); s.step = 'main';
-    give(s, 'p0', { wood: 2 }); give(s, 'p1', { ore: 1 });
+  const setup = () => { const s = fresh(4); s.step = 'main'; give(s, 'p0', { wood: 2, brick: 1 }); give(s, 'p1', { ore: 2 }); give(s, 'p2', { ore: 1, sheep: 3 }); return s; };
+  it('offer goes to everyone; responders accept, the proposer picks one; atomic and single-use', () => {
+    let s = setup();
     expect(rejected(s, 'p0', { type: 'offerTrade', give: { wood: 1 }, get: { wood: 1 } })).toMatch(/same/);
     expect(rejected(s, 'p0', { type: 'offerTrade', give: { wood: 3 }, get: { ore: 1 } })).toMatch(/do not have/);
     expect(rejected(s, 'p0', { type: 'offerTrade', give: { wood: 1.5 }, get: { ore: 1 } })).toBeTruthy();
+    expect(rejected(s, 'p0', { type: 'offerTrade', give: { wood: 1 }, get: {} })).toMatch(/both sides/);
     s = act(s, 'p0', { type: 'offerTrade', give: { wood: 2 }, get: { ore: 1 } });
     const id = s.trade!.id;
     expect(rejected(s, 'p0', { type: 'acceptTrade', tradeId: id })).toMatch(/own/);
-    expect(rejected(s, 'p2', { type: 'acceptTrade', tradeId: id })).toMatch(/no longer has/);
-    s = act(s, 'p1', { type: 'acceptTrade', tradeId: id });
+    expect(rejected(s, 'p3', { type: 'acceptTrade', tradeId: id })).toMatch(/do not have/);
+    s = act(s, 'p1', { type: 'acceptTrade', tradeId: id }); s = act(s, 'p2', { type: 'acceptTrade', tradeId: id });
+    expect(s.players[0]!.resources.wood).toBe(2); // nothing moved yet: the proposer chooses
+    expect(rejected(s, 'p1', { type: 'confirmTrade', tradeId: id, with: 'p1' })).toMatch(/turn/);
+    expect(rejected(s, 'p0', { type: 'confirmTrade', tradeId: id, with: 'p3' })).toMatch(/not accepted/);
+    s = act(s, 'p0', { type: 'confirmTrade', tradeId: id, with: 'p2' });
     expect(s.players[0]!.resources).toMatchObject({ wood: 0, ore: 1 });
-    expect(s.players[1]!.resources).toMatchObject({ wood: 2, ore: 0 });
-    expect(rejected(s, 'p1', { type: 'acceptTrade', tradeId: id })).toMatch(/no longer open/); // no duplicate execution
+    expect(s.players[2]!.resources).toMatchObject({ wood: 2, ore: 0, sheep: 3 });
+    expect(s.players[1]!.resources.ore).toBe(2);
+    expect(rejected(s, 'p0', { type: 'confirmTrade', tradeId: id, with: 'p1' })).toMatch(/no longer open/); // no duplicate execution
+  });
+  it('responders can decline or counter; the proposer can take a counter-offer; offers can target players', () => {
+    let s = setup();
+    s = act(s, 'p0', { type: 'offerTrade', give: { wood: 2 }, get: { ore: 2 }, to: ['p1', 'p2'] });
+    const id = s.trade!.id;
+    expect(rejected(s, 'p3', { type: 'rejectTrade', tradeId: id })).toMatch(/not offered/);
+    s = act(s, 'p1', { type: 'rejectTrade', tradeId: id });
+    expect(rejected(s, 'p2', { type: 'counterTrade', tradeId: id, give: { sheep: 9 }, get: { wood: 1 } })).toMatch(/do not have/);
+    s = act(s, 'p2', { type: 'counterTrade', tradeId: id, give: { sheep: 2 }, get: { wood: 1 } });
+    expect(s.trade!.counters).toHaveLength(1);
+    s = act(s, 'p0', { type: 'acceptCounter', tradeId: id, from: 'p2' });
+    expect(s.players[0]!.resources).toMatchObject({ wood: 1, sheep: 2 });
+    expect(s.players[2]!.resources).toMatchObject({ wood: 1, sheep: 1 });
+    expect(s.trade).toBeNull();
+    // everyone declining closes the offer
+    s = act(s, 'p0', { type: 'offerTrade', give: { wood: 1 }, get: { ore: 1 }, to: ['p1'] });
+    s = act(s, 'p1', { type: 'rejectTrade', tradeId: s.trade!.id });
+    expect(s.trade).toBeNull();
+  });
+  it('the "?" card lets the responder choose what to give, but never what is being offered', () => {
+    let s = setup();
+    s = act(s, 'p0', { type: 'offerTrade', give: { wood: 1 }, get: {}, getAny: 2 });
+    const id = s.trade!.id;
+    expect(rejected(s, 'p1', { type: 'acceptTrade', tradeId: id })).toMatch(/Choose 2/);
+    expect(rejected(s, 'p2', { type: 'acceptTrade', tradeId: id, pick: { ore: 1, wood: 1 } })).toBeTruthy();
+    s = act(s, 'p2', { type: 'acceptTrade', tradeId: id, pick: { sheep: 2 } });
+    s = act(s, 'p0', { type: 'confirmTrade', tradeId: id, with: 'p2' });
+    expect(s.players[0]!.resources).toMatchObject({ wood: 1, sheep: 2 });
+    expect(s.players[2]!.resources).toMatchObject({ wood: 1, sheep: 1 });
   });
   it('bank 4:1, and 2:1 on the wood ports (the only ports on Black Forest)', () => {
     const s = fresh(3); s.step = 'main';
@@ -263,15 +298,14 @@ describe('longest road', () => {
 });
 
 describe('Black Forest exploration (fog hexes)', () => {
-  it('building next to fog reveals exactly the touching hexes, for everyone, with predetermined contents', () => {
+  // tile (1,-3) is a forest on the northern coast; its NE neighbour (2,-4) is under a cloud
+  const tile = hexKey(1, -3);
+  const east = hexEdgeKey(tile, 1), northEast = hexEdgeKey(tile, 0), vSafe = hexCorners(tile)[2]!, vFog = hexCorners(tile)[0]!; // top corner touches two clouds
+  it('building a road next to a cloud lifts exactly the touching hexes, for everyone, with predetermined contents', () => {
     let s = fresh(3, 5); s.step = 'main';
-    // tile (2,-4) is the wheat hex on the northern edge; its east edge touches the single fog hex (3,-4)
-    const east = hexEdgeKey(hexKey(2, -4), 1);
-    const [a, b2] = edgeEnds(east);
-    s.players[0]!.settlements.push(a);
-    give(s, 'p0', { wood: 4, brick: 4 });
-    const target = s.map.tiles.find((t) => t.q === 3 && t.r === -4)!;
-    expect(getView(s, 'p1').fog.some((f) => f.hexes[0] === '3,-4')).toBe(true);
+    s.players[0]!.settlements.push(vSafe); give(s, 'p0', { wood: 4, brick: 4 });
+    const target = s.map.tiles.find((t) => t.q === 2 && t.r === -4)!;
+    expect(getView(s, 'p1').fog.some((f) => f.hexes[0] === '2,-4')).toBe(true);
     expect(legalRoadEdges(s, 'p0')).toContain(east);
     const r = applyAction(s, 'p0', { type: 'buildRoad', edge: east });
     if (!r.ok) throw new Error(r.error);
@@ -283,25 +317,32 @@ describe('Black Forest exploration (fog hexes)', () => {
     for (const pid of ['p0', 'p1', 'p2']) {
       const v = getView(s, pid);
       expect(v.fog.some((f) => f.id === target.island)).toBe(false);
-      expect(v.fog.length).toBe(25);
-      expect(v.tiles.some((t) => t.q === 3 && t.r === -4)).toBe(target.terrain !== 'sea');
+      expect(v.fog.length).toBe(29);
+      expect(v.tiles.some((t) => t.q === 2 && t.r === -4)).toBe(target.terrain !== 'sea');
     }
-    void b2;
   });
-  it('a new settlement also reveals adjacent fog, and revealed land produces resources', () => {
-    let s = fresh(3, 5); s.step = 'main';
-    const v = hexCorners(hexKey(2, -4))[1]!; // upper-right corner of the wheat hex touches fog (3,-4)
-    s.players[0]!.roads.push(hexEdgeKey(hexKey(2, -4), 0)); // road ending at v so the settlement is connected
-    give(s, 'p0', { wood: 1, brick: 1, sheep: 1, wheat: 1 });
-    const r = applyAction(s, 'p0', { type: 'buildSettlement', vertex: v });
-    if (!r.ok) throw new Error(r.error);
-    expect(r.events.filter((e) => e.type === 'islandRevealed')).toHaveLength(1);
-    s = r.state;
-    // find a revealed fog land hex with a number and make it pay out
-    const land = s.map.tiles.find((t) => t.island !== 'main' && s.revealed.includes(t.island) && t.terrain !== 'sea');
+  it('no settlement may touch a cloud — not in setup, not later — until the road lifts it', () => {
+    let s = newGame(3, 5);
+    expect(legalSettlementVertices(s, 'p0')).not.toContain(vFog);
+    expect(rejected(s, 'p0', { type: 'setupSettlement', vertex: vFog })).toMatch(/Invalid/);
+    expect(legalSettlementVertices(s, 'p0')).toContain(vSafe);
+    for (const v of legalSettlementVertices(s, 'p0')) expect(getBoard(s.map).vertices.get(v)!.hexes.every((h) => getBoard(s.map).tiles.get(h)!.island === 'main')).toBe(true);
+    // main phase: connect a road to the fog corner, build it, and the corner becomes legal
+    s = fresh(3, 5); s.step = 'main'; s.players[0]!.settlements.push(vSafe); give(s, 'p0', { wood: 4, brick: 4, sheep: 1, wheat: 1 });
+    expect(legalSettlementVertices(s, 'p0')).not.toContain(vFog);
+    s = act(s, 'p0', { type: 'buildRoad', edge: east });
+    expect(legalSettlementVertices(s, 'p0')).not.toContain(vFog); // one cloud lifted, one still there
+    s = act(s, 'p0', { type: 'buildRoad', edge: northEast });
+    expect(legalSettlementVertices(s, 'p0')).toContain(vFog);
+    s = act(s, 'p0', { type: 'buildSettlement', vertex: vFog });
+    expect(s.players[0]!.settlements).toContain(vFog);
+  });
+  it('revealed land produces resources', () => {
+    let s = fresh(3, 5); s.step = 'main'; s.players[0]!.settlements.push(vSafe); give(s, 'p0', { wood: 4, brick: 4 });
+    s = act(s, 'p0', { type: 'buildRoad', edge: east });
+    const land = s.map.tiles.find((t) => t.q === 2 && t.r === -4 && t.terrain !== 'sea');
     if (land) {
-      const corner = hexCorners(hexKey(land.q, land.r))[0]!;
-      s.players[1]!.cities.push(corner); s.step = 'roll'; s.current = 'p0';
+      s.players[1]!.cities.push(hexCorners(hexKey(2, -4))[3]!); s.step = 'roll'; s.current = 'p0';
       const s2 = act(s, 'p0', { type: 'roll' }, dice(land.number!));
       expect(s2.players[1]!.resources[TERRAIN_RESOURCE[land.terrain]!]).toBeGreaterThanOrEqual(2);
     }
@@ -325,3 +366,26 @@ describe('victory target', () => {
   });
 });
 function tickMain(s: GameState) { s.step = 'main'; s.current = 'p0'; return act(s, 'p0', { type: 'endTurn' }); }
+
+describe('opening placement can never get stuck', () => {
+  it('when the ring has no legal corner left, the cloud edge opens up for the opening placement only', () => {
+    let s = newGame(2, 5);
+    // fill the ring with settlements (owned by p1) until no strict spot is left for p0
+    const taken: string[] = [];
+    for (;;) {
+      const spots = legalSettlementVertices(s, 'p0'); const strictLeft = spots.filter((v) => getBoard(s.map).vertices.get(v)!.hexes.every((h) => getBoard(s.map).tiles.get(h)!.island === 'main'));
+      if (!strictLeft.length) break;
+      taken.push(strictLeft[0]!);
+      s = { ...s, players: s.players.map((p) => (p.id === 'p1' ? { ...p, settlements: [...taken] } : p)) };
+    }
+    const relaxed = legalSettlementVertices(s, 'p0');
+    expect(relaxed.length).toBeGreaterThan(0);
+    for (const v of relaxed) expect(getBoard(s.map).vertices.get(v)!.hexes.some((h) => getBoard(s.map).tiles.get(h)!.island !== 'main')).toBe(true); // all at the cloud edge
+    const r = applyAction(s, 'p0', { type: 'setupSettlement', vertex: relaxed[0]! });
+    if (!r.ok) throw new Error(r.error);
+    expect(r.events.some((e) => e.type === 'islandRevealed')).toBe(true); // settling there lifts the cloud
+    // in the normal game the fog rule is strict again
+    const main = fresh(2, 5); main.step = 'main'; main.players[0]!.roads.push(hexEdgeKey(hexKey(1, -3), 5));
+    expect(legalSettlementVertices(main, 'p0').every((v) => getBoard(main.map).vertices.get(v)!.hexes.every((h) => getBoard(main.map).tiles.get(h)!.island === 'main'))).toBe(true);
+  });
+});

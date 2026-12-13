@@ -60,6 +60,15 @@ export function Lobby({ lobby }: { lobby: LobbyView }) {
             <label className="check"><input type="checkbox" disabled={!host} checked={s.shuffleOrder} onChange={(e) => set({ shuffleOrder: e.target.checked })} />Randomize turn order</label>
             <label className="check"><input type="checkbox" disabled={!host} checked={s.isPublic} onChange={(e) => set({ isPublic: e.target.checked })} />Public room (listed on the home page)</label>
           </div>
+          <h3 className="rules-title">House rules</h3>
+          <div className="settings house">
+            <label className="check" title="Players cannot see how many cards the bank has left"><input type="checkbox" disabled={!host} checked={s.hideBank} onChange={(e) => set({ hideBank: e.target.checked })} />Hide the bank’s cards</label>
+            <label className="check" title="Opponents’ hand sizes show as ?"><input type="checkbox" disabled={!host} checked={s.hideHandCounts} onChange={(e) => set({ hideHandCounts: e.target.checked })} />Hide opponents’ hand sizes</label>
+            <label className="check" title="Dice come from a shuffled bag of all 36 combinations — fewer streaks"><input type="checkbox" disabled={!host} checked={s.balancedDice} onChange={(e) => set({ balancedDice: e.target.checked })} />Balanced dice</label>
+            <label className="check" title="Uncovering a land hex gives you one card of that resource"><input type="checkbox" disabled={!host} checked={s.discoveryBonus} onChange={(e) => set({ discoveryBonus: e.target.checked })} />Discovery bonus (a card for uncovering land)</label>
+            <label className="check"><input type="checkbox" disabled={!host} checked={s.playerTrading} onChange={(e) => set({ playerTrading: e.target.checked })} />Allow trading between players</label>
+            <label>Discard on a 7 above<select disabled={!host} value={s.discardLimit} onChange={(e) => set({ discardLimit: +e.target.value })}>{[7, 8, 9, 10, 12, 15].map((n) => <option key={n} value={n}>{n} cards</option>)}</select></label>
+          </div>
           {!host && <p className="muted">Only the host can change settings.</p>}
           {host && (
             <div className="start-box">

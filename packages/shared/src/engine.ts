@@ -20,10 +20,9 @@ export const LIMITS = { roads: 15, settlements: 5, cities: 4 } as const;
 
 // ------------------------------------------------------------------ setup
 
-export function supplyFor(playerCount: number): GameConfig['supply'] {
-  if (playerCount <= 4) return { resource: 19, knight: 14, roadBuilding: 2, yearOfPlenty: 2, monopoly: 2, victoryPoint: 5 };
-  if (playerCount <= 6) return { resource: 24, knight: 20, roadBuilding: 3, yearOfPlenty: 3, monopoly: 3, victoryPoint: 5 };
-  return { resource: 30, knight: 26, roadBuilding: 4, yearOfPlenty: 4, monopoly: 4, victoryPoint: 5 };
+/** The bank is the same size at every table: 19 of each resource and the standard 25 development cards. */
+export function supplyFor(_playerCount: number): GameConfig['supply'] {
+  return { resource: 19, knight: 14, roadBuilding: 2, yearOfPlenty: 2, monopoly: 2, victoryPoint: 5 };
 }
 
 export interface NewGameOptions {
@@ -33,6 +32,8 @@ export interface NewGameOptions {
   mapSeed?: number;
   turnTimerSec?: number | null;
   shufflePlayers?: boolean;
+  /** optional house rules */
+  rules?: Partial<Pick<GameConfig, 'discardLimit' | 'discoveryBonus' | 'balancedDice' | 'playerTrading' | 'hideBank' | 'hideHandCounts'>>;
   /** keep lobby colours (player id -> colour); defaults to seat order */
   colors?: Record<string, PlayerColor>;
   rand?: Rand;
@@ -44,6 +45,8 @@ export function createGame(o: NewGameOptions): GameState {
   if (new Set(o.players.map((p) => p.id)).size !== n) throw new GameError('Duplicate player ids');
   const vp = o.victoryPoints ?? 10;
   if (!Number.isInteger(vp) || vp < 10 || vp > 18) throw new GameError('Victory target must be 10-18');
+  const dl = o.rules?.discardLimit ?? 7;
+  if (!Number.isInteger(dl) || dl < 7 || dl > 15) throw new GameError('Discard limit must be 7-15');
   const mapSeed = o.mapSeed ?? Math.floor(Math.random() * 2 ** 31);
   const supply = supplyFor(n);
   const map = generateMap(n, mapSeed);
@@ -64,11 +67,15 @@ export function createGame(o: NewGameOptions): GameState {
   for (const r of RESOURCES) bank[r] = supply.resource;
   return {
     version: 0, id: o.id,
-    config: { playerCount: n, victoryPoints: vp, mapSeed, turnTimerSec: o.turnTimerSec ?? null, discardLimit: 7, supply },
+    config: {
+      playerCount: n, victoryPoints: vp, mapSeed, turnTimerSec: o.turnTimerSec ?? null, supply,
+      discardLimit: o.rules?.discardLimit ?? 7, discoveryBonus: o.rules?.discoveryBonus ?? false, balancedDice: o.rules?.balancedDice ?? false,
+      playerTrading: o.rules?.playerTrading ?? true, hideBank: o.rules?.hideBank ?? false, hideHandCounts: o.rules?.hideHandCounts ?? false,
+    },
     map, revealed: [], players, order,
     setup: { index: 0, seq: [...order, ...order.slice().reverse()], lastSettlement: null },
     current: order[0]!, step: 'setupSettlement', turnNumber: 0, dice: null, robber: map.startRobber,
-    bank, devDeck: deck, devPlayedThisTurn: false, freeRoads: 0, discard: {}, trade: null, nextId: 1,
+    bank, devDeck: deck, devPlayedThisTurn: false, devPlayed: [], diceBag: [], freeRoads: 0, discard: {}, trade: null, nextId: 1,
     longestRoad: { holder: null, length: 0 }, largestArmy: { holder: null }, winner: null,
     rng: holder.rng,
   };
@@ -160,6 +167,24 @@ export function tradeRatios(s: GameState, pid: string): Record<Resource, number>
   return ratio;
 }
 
+/**
+ * Checks a bank exchange of any cards for any cards. Each resource you give is worth (count ÷ its rate) cards from the
+ * bank — so with a 2:1 port, 4 wood buys 2 cards of your choice, and a mix such as 2 wood + 4 brick buys 2 cards.
+ */
+export function bankTradeCheck(give: ResourceHand, get: ResourceHand, ratios: Record<Resource, number>, bank: ResourceHand, hand?: ResourceHand): { ok: boolean; units: number; reason?: string } {
+  if (!handTotal(give)) return { ok: false, units: 0, reason: 'Choose the cards you want to give' };
+  let units = 0;
+  for (const r of RESOURCES) {
+    if (give[r] % ratios[r] !== 0) return { ok: false, units: 0, reason: `Give ${ratios[r]} ${r} for each card you want (${ratios[r]}:1)` };
+    units += give[r] / ratios[r];
+  }
+  if (RESOURCES.some((r) => give[r] > 0 && get[r] > 0)) return { ok: false, units, reason: 'You cannot take the same resource you are giving' };
+  if (handTotal(get) !== units) return { ok: false, units, reason: `This is worth ${units} card${units === 1 ? '' : 's'} from the bank — choose ${units}` };
+  if (RESOURCES.some((r) => get[r] > bank[r])) return { ok: false, units, reason: 'The bank does not have those cards' };
+  if (hand && !covers(hand, give)) return { ok: false, units, reason: 'Not enough resources' };
+  return { ok: true, units };
+}
+
 export function longestRoadLength(s: GameState, pid: string, occ = occupancy(s)): number {
   const p = getPlayer(s, pid);
   const byV = new Map<string, string[]>();
@@ -206,7 +231,11 @@ function revealIslands(s: GameState, pid: string, verts: string[], ev: GameEvent
   }
   for (const id of ids) {
     s.revealed.push(id);
-    ev.push({ type: 'islandRevealed', island: id, by: pid, tiles: s.map.tiles.filter((t) => t.island === id), ports: s.map.ports.filter((x) => x.island === id) });
+    const tiles = s.map.tiles.filter((t) => t.island === id);
+    let bonus: Resource | null = null;
+    const res = tiles[0] ? TERRAIN_RESOURCE[tiles[0].terrain] : null;
+    if (s.config.discoveryBonus && res && s.bank[res] > 0) { s.bank[res]--; getPlayer(s, pid).resources[res]++; bonus = res; }
+    ev.push({ type: 'islandRevealed', island: id, by: pid, tiles, ports: s.map.ports.filter((x) => x.island === id), bonus });
   }
 }
 function placeRoad(s: GameState, p: PlayerState, edge: string, ev: GameEvent[]) {
@@ -317,6 +346,7 @@ function playableCard(s: GameState, p: PlayerState, type: DevCardType) {
   const i = p.devCards.findIndex((c) => c.type === type && c.boughtTurn < s.turnNumber);
   if (i < 0) fail('You have no playable card of that type (cards cannot be played the turn they are bought)');
   p.devCards.splice(i, 1);
+  (s.devPlayed ??= []).push(type); // played cards leave the game: they are never returned to the bank
   s.devPlayedThisTurn = true;
 }
 
@@ -353,7 +383,11 @@ function handle(s: GameState, p: PlayerState, a: Action, rand: Rand, ev: GameEve
     }
     case 'roll': {
       requireTurn(s, p); requireStep(s, 'roll');
-      const d1 = Math.floor(rand() * 6) + 1, d2 = Math.floor(rand() * 6) + 1;
+      let d1: number, d2: number;
+      if (s.config.balancedDice) {
+        if (!s.diceBag?.length) s.diceBag = shuffle(Array.from({ length: 36 }, (_, i) => i), rand);
+        const c = s.diceBag.pop()!; d1 = Math.floor(c / 6) + 1; d2 = (c % 6) + 1;
+      } else { d1 = Math.floor(rand() * 6) + 1; d2 = Math.floor(rand() * 6) + 1; }
       s.dice = [d1, d2];
       ev.push({ type: 'roll', player: p.id, dice: [d1, d2], sum: d1 + d2 });
       if (d1 + d2 === 7) {
@@ -464,18 +498,23 @@ function handle(s: GameState, p: PlayerState, a: Action, rand: Rand, ev: GameEve
     }
     case 'bankTrade': {
       requireTurn(s, p); requireStep(s, 'main');
-      if (!isResource(a.give) || !isResource(a.get) || a.give === a.get) fail('Invalid bank trade');
-      const times = a.times ?? 1;
-      if (!Number.isInteger(times) || times < 1 || times > 20) fail('Invalid amount');
-      const ratio = tradeRatios(s, p.id)[a.give];
-      if (s.bank[a.get] < times) fail('The bank does not have that resource');
-      pay(s, p, { [a.give]: ratio * times });
-      s.bank[a.get] -= times; p.resources[a.get] += times;
-      ev.push({ type: 'bankTrade', player: p.id, give: a.give, get: a.get, ratio, times });
+      const ratios = tradeRatios(s, p.id);
+      let give: ResourceHand, get: ResourceHand;
+      if (typeof a.give === 'string') { // one resource for another
+        if (!isResource(a.give) || !isResource(a.get) || a.give === a.get) fail('Invalid bank trade');
+        const times = a.times ?? 1;
+        if (!Number.isInteger(times) || times < 1 || times > 20) fail('Invalid amount');
+        give = emptyHand(); get = emptyHand(); give[a.give as Resource] = ratios[a.give as Resource] * times; get[a.get as Resource] = times;
+      } else { give = cleanHand(a.give); get = cleanHand(a.get as Partial<ResourceHand>); }
+      const chk = bankTradeCheck(give, get, ratios, s.bank, p.resources);
+      if (!chk.ok) fail(chk.reason ?? 'Invalid bank trade');
+      subHand(p.resources, give); addHand(s.bank, give); subHand(s.bank, get); addHand(p.resources, get);
+      ev.push({ type: 'bankTrade', player: p.id, give, get });
       return;
     }
     case 'offerTrade': {
       requireTurn(s, p); requireStep(s, 'main');
+      if (!s.config.playerTrading) fail('Trading between players is turned off in this game');
       const give = cleanHand(a.give), get = cleanHand(a.get);
       const getAny = a.getAny ?? 0;
       if (!Number.isInteger(getAny) || getAny < 0 || getAny > 20) fail('Invalid amount');

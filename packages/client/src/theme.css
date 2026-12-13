@@ -207,3 +207,5 @@ input, select { background: #fffdf7; border: 2px solid var(--line); border-radiu
 }
 
 .hand .tp-card:disabled { cursor: default; opacity: .55; } .hand .tp-card { position: relative; } .hand .sel { position: absolute; top: 2px; left: 2px; z-index: 2; background: #000a; color: #fff; border-radius: 6px; padding: 0 .3em; font-weight: 900; font-size: .75em; } .res-pick .tp-card { justify-self: center; }
+
+.rules-title { margin: 1rem 0 .4rem; padding-top: .7rem; border-top: 2px solid var(--line); } .settings.house { gap: .45rem; } .settings.house label.check { font-weight: 700; }

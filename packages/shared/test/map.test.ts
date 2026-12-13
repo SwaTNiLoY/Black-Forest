@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FOREST_LAKE, FOREST_VISIBLE, generateMap, getBoard, getView, hexEdgeKey, hexKey, hexNeighbors, hexesWithin, fogRadiusFor, type Tile } from '../src';
+import { FOREST_LAKE, FOREST_VISIBLE, generateMap, getBoard, getView, hexEdgeKey, hexKey, hexNeighbors, hexesWithin, fogRadiusFor, legalSettlementVertices, type Tile } from '../src';
 import { newGame } from './helpers';
 
 describe('Black Forest map (exact layout)', () => {
@@ -18,9 +18,9 @@ describe('Black Forest map (exact layout)', () => {
     expect(m.startRobber).toBe('0,0');
     for (const [q, r] of FOREST_LAKE) expect(m.tiles.some((t) => t.q === q && t.r === r)).toBe(false);
   });
-  it('is the same visible board for every seed and player count', () => {
+  it('is the same visible board for every seed, and for every table of up to 6 players', () => {
     const vis = (n: number, s: number) => JSON.stringify(generateMap(n, s).tiles.filter((t) => t.island === 'main'));
-    expect(vis(2, 1)).toBe(vis(8, 99));
+    expect(vis(2, 1)).toBe(vis(6, 99));
     expect(vis(4, 5)).toBe(JSON.stringify(FOREST_VISIBLE.map(([q, r, terrain, number]) => ({ q, r, terrain, number, island: 'main' }))));
   });
   it('has six 2:1 wood ports on the lake shore, each on a real land edge', () => {
@@ -31,10 +31,10 @@ describe('Black Forest map (exact layout)', () => {
     expect(m.ports[0]!.edge).toBe(hexEdgeKey(hexKey(0, -1), 5));
   });
   it('fills the fog (26 hexes for 2–4 players, more rings for bigger tables)', () => {
-    for (const [n, expected] of [[2, 30], [4, 30], [5, 60], [6, 60], [7, 96], [8, 96]] as const) {
+    for (const [n, expected] of [[2, 30], [4, 30], [5, 60], [6, 60], [7, 66], [8, 66]] as const) {
       const m = generateMap(n, 3);
       expect(m.islands.filter((i) => i.hidden).length).toBe(expected);
-      expect(hexesWithin(fogRadiusFor(n)).length - 31).toBe(expected);
+      expect(hexesWithin(fogRadiusFor(n)).length - (n >= 7 ? 61 : 31)).toBe(expected);
       for (const i of m.islands.filter((x) => x.hidden)) expect(i.fogHexes).toHaveLength(1);
     }
   });
@@ -70,5 +70,33 @@ describe('fog of war', () => {
       for (const t of hidden.filter((x) => x.number)) expect(json).not.toContain(`"number":${t.number},"island":"${t.island}"`);
       expect(json).not.toContain('"island":"f');
     }
+  });
+});
+
+describe('big tables start with a third layer of trees', () => {
+  it('7–8 players: every hex within 4 of the desert is a visible forest (54 trees), clouds start beyond that', () => {
+    for (const n of [7, 8]) for (const seed of [1, 2, 3]) {
+      const m = generateMap(n, seed), main = m.tiles.filter((t) => t.island === 'main');
+      expect(main).toHaveLength(55);
+      expect(main.filter((t) => t.terrain === 'forest')).toHaveLength(54);
+      expect(main.every((t) => t.terrain === 'forest' || t.terrain === 'desert')).toBe(true);
+      expect(main.filter((t) => t.terrain === 'forest').every((t) => t.number !== null && t.number !== 7)).toBe(true);
+      // the original ring keeps its exact numbers
+      for (const [q, r, , num] of FOREST_VISIBLE) expect(main.find((t) => t.q === q && t.r === r)!.number).toBe(num);
+      // no cloud closer than 5 hexes from the desert
+      for (const t of m.tiles.filter((x) => x.island !== 'main')) expect(Math.max(Math.abs(t.q), Math.abs(t.r), Math.abs(t.q + t.r))).toBeGreaterThanOrEqual(5);
+    }
+    expect(JSON.stringify(generateMap(8, 5))).toBe(JSON.stringify(generateMap(8, 5)));
+  });
+  it('gives 8 players plenty of room: worst-case packing of legal corners fits far more than 16 settlements', () => {
+    const s = newGame(8, 3), legal = legalSettlementVertices(s, 'p0'), b = getBoard(s.map);
+    let worst = Infinity;
+    for (let k = 0; k < 300; k++) {
+      const order = [...legal].sort(() => Math.random() - 0.5), used = new Set<string>(); let n = 0;
+      for (const v of order) { if (used.has(v) || b.vertices.get(v)!.adj.some((a) => used.has(a))) continue; used.add(v); n++; }
+      worst = Math.min(worst, n);
+    }
+    expect(legal.length).toBeGreaterThan(80);
+    expect(worst).toBeGreaterThanOrEqual(24);
   });
 });

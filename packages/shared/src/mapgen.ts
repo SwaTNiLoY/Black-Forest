@@ -22,6 +22,12 @@ export const FOREST_VISIBLE: ReadonlyArray<readonly [number, number, TerrainType
 export const FOREST_LAKE: ReadonlyArray<readonly [number, number, number]> = [
   [0, -1, 5], [1, -1, 0], [-1, 0, 4], [1, 0, 1], [-1, 1, 3], [0, 1, 2],
 ];
+/**
+ * How far the forest is visible at the start (hexes from the desert). 3 reproduces the original board for 2–6 players
+ * (two tree layers). Tables of 7–8 players get a third layer of trees, because 16 opening settlements would otherwise
+ * be squeezed into the two layers.
+ */
+export const startRadiusFor = (playerCount: number) => (playerCount >= 7 ? 4 : 3);
 /** fog radius (hexes from the desert): 4 reproduces the original board; bigger for 5+ players */
 export const fogRadiusFor = (playerCount: number) => (playerCount <= 4 ? 4 : playerCount <= 6 ? 5 : 6);
 
@@ -48,13 +54,34 @@ export function hexesWithin(radius: number): HexKey[] {
 }
 const dist0 = (k: HexKey) => { const [q, r] = k.split(',').map(Number) as [number, number]; return Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r)); };
 
-/** Deterministic for a given (playerCount, seed); the visible board never changes. */
+/** Give number tokens to `group` (never a 7); no two red numbers (6/8) side by side, also against `byKey`. */
+function assignTokens(group: Tile[], byKey: Map<HexKey, Tile>, rnd: Rand) {
+  const land = group.filter((t) => t.terrain !== 'sea' && t.terrain !== 'desert');
+  const red = (x?: Tile) => !!x && (x.number === 6 || x.number === 8);
+  for (let attempt = 0; attempt < 600; attempt++) {
+    const bag = shuffle(tokenBag(land.length, rnd), rnd);
+    land.forEach((t, i) => (t.number = bag[i]!));
+    if (!land.some((t) => red(t) && hexNeighbors(hexKey(t.q, t.r)).some((n) => red(byKey.get(n))))) return;
+  }
+}
+
+/** Deterministic for a given (playerCount, seed); the starting board is the same for every seed. */
 export function generateMap(playerCount: number, seed: number): MapData {
   const rnd = mulberry32(seed);
   const radius = fogRadiusFor(playerCount);
   const tiles: Tile[] = FOREST_VISIBLE.map(([q, r, terrain, number]) => ({ q, r, terrain, number, island: 'main' }));
   const known = new Set<HexKey>(tiles.map((t) => hexKey(t.q, t.r)));
   FOREST_LAKE.forEach(([q, r]) => known.add(hexKey(q, r)));
+  const byKey = new Map<HexKey, Tile>(tiles.map((t) => [hexKey(t.q, t.r), t]));
+
+  // bigger tables: more of the forest is visible from the start (a third layer of trees)
+  const extra: Tile[] = (startRadiusFor(playerCount) > 3 ? hexesWithin(startRadiusFor(playerCount)) : []).filter((k) => !known.has(k)).map((k) => {
+    const [q, r] = k.split(',').map(Number) as [number, number];
+    return { q, r, terrain: 'forest' as const, number: null, island: 'main' };
+  });
+  extra.forEach((t) => { known.add(hexKey(t.q, t.r)); byKey.set(hexKey(t.q, t.r), t); });
+  assignTokens(extra, byKey, rnd);
+  tiles.push(...extra);
 
   const hidden = hexesWithin(radius).filter((k) => !known.has(k));
   const hiddenTiles: Tile[] = hidden.map((k) => {
@@ -62,15 +89,8 @@ export function generateMap(playerCount: number, seed: number): MapData {
     const sea = rnd() < (dist0(k) === radius ? 0.34 : 0.16);
     return { q, r, terrain: sea ? 'sea' : RESOURCE_TERRAIN[weighted(HIDDEN_WEIGHTS, rnd)], number: null, island: '' };
   });
-  // number tokens for hidden land; never put two red numbers (6/8) side by side, also against the visible ring
-  const byKey = new Map<HexKey, Tile>([...tiles, ...hiddenTiles].map((t) => [hexKey(t.q, t.r), t]));
-  const land = hiddenTiles.filter((t) => t.terrain !== 'sea');
-  for (let attempt = 0; attempt < 600; attempt++) {
-    const bag = shuffle(tokenBag(land.length, rnd), rnd);
-    land.forEach((t, i) => (t.number = bag[i]!));
-    const red = (x?: Tile) => !!x && (x.number === 6 || x.number === 8);
-    if (!land.some((t) => red(t) && hexNeighbors(hexKey(t.q, t.r)).some((n) => red(byKey.get(n))))) break;
-  }
+  hiddenTiles.forEach((t) => byKey.set(hexKey(t.q, t.r), t));
+  assignTokens(hiddenTiles, byKey, rnd);
   const islands: IslandInfo[] = [{ id: 'main', hidden: false, bridgeEdges: [], fogHexes: [] }];
   hiddenTiles.forEach((t, i) => {
     t.island = `f${i + 1}`;

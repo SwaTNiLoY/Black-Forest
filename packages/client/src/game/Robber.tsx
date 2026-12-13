@@ -41,7 +41,7 @@ export function StealPanel({ victims, selected, onSelect, onConfirm, onCancel }:
         <div className="rp-victims">
           {victims.map((v) => (
             <button key={v.id} className={`rp-v ${selected === v.id || !need ? 'sel' : ''}`} onClick={() => onSelect(v.id)} data-victim={v.id}>
-              <span className="avwrap"><Avatar color={COLOR_HEX[v.color]} bot={v.bot} size={54} /><span className="rp-badge">{v.count}</span></span>
+              <span className="avwrap"><Avatar color={COLOR_HEX[v.color]} bot={v.bot} size={54} /><span className="rp-badge">{v.count < 0 ? '?' : v.count}</span></span>
               <span className="rp-name">{v.name}</span>
             </button>
           ))}

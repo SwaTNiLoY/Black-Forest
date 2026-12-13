@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { RESOURCES, covers, handTotal, viewTradeRatios, type GameEnvelope, type Resource, type ResourceHand, type TradeOffer } from '@bf/shared';
+import { RESOURCES, bankTradeCheck, covers, handTotal, viewTradeRatios, type GameEnvelope, type Resource, type ResourceHand, type TradeOffer } from '@bf/shared';
 import { store } from '../store';
 import { AnyCard, ArrowIcon, Avatar, BankBuildingIcon, CardFace, CheckBadge, CloseIcon, DevFace, GroupIcon } from '../ui/icons';
 import { COLOR_HEX } from '../ui/format';
@@ -21,12 +21,17 @@ export function TradePanel({ env, counterTo, onClose }: { env: GameEnvelope; cou
   const ratios = useMemo(() => viewTradeRatios(v), [v]);
   const hand = v.yourResources;
   const left: ResourceHand = { wood: hand.wood - give.wood, brick: hand.brick - give.brick, sheep: hand.sheep - give.sheep, wheat: hand.wheat - give.wheat, ore: hand.ore - give.ore };
-  const giveTypes = RESOURCES.filter((r) => give[r] > 0), getTypes = RESOURCES.filter((r) => get[r] > 0);
+  const giveTypes = RESOURCES.filter((r) => give[r] > 0);
   const overlap = giveTypes.some((r) => get[r] > 0);
-  const playersOk = handTotal(give) > 0 && handTotal(get) + any > 0 && !overlap && (!counterTo || any === 0) && covers(hand, give);
-  const g = giveTypes[0], t = getTypes[0];
-  const bankOk = !counterTo && any === 0 && giveTypes.length === 1 && getTypes.length === 1 && g !== t && give[g!] === ratios[g!] * get[t!] && v.bankCounts[t!] >= get[t!];
-  const hint = !counterTo && giveTypes.length === 1 && getTypes.length === 1 && g !== t ? `Bank rate for ${g}: ${ratios[g!]}:1` : '';
+  const tradingOn = v.config.playerTrading;
+  const playersOk = tradingOn && handTotal(give) > 0 && handTotal(get) + any > 0 && !overlap && (!counterTo || any === 0) && covers(hand, give);
+  // bank: every resource you give is worth (count ÷ its rate) cards, e.g. 4 wood at a 2:1 port buys 2 cards of your choice
+  const chk = bankTradeCheck(give, get, ratios, v.bankCounts, hand);
+  const bankOk = !counterTo && any === 0 && chk.ok;
+  const rates = RESOURCES.filter((r) => hand[r] > 0).map((r) => `${r} ${ratios[r]}:1`).join(' · ');
+  const note = overlap ? 'You can’t trade a resource for the same resource.'
+    : !counterTo && giveTypes.length && any === 0 ? (chk.ok ? `Bank: ${handTotal(give)} cards → ${chk.units} card${chk.units === 1 ? '' : 's'} of your choice` : `Bank: ${chk.reason}`)
+    : !counterTo && !giveTypes.length ? `Bank rates: ${rates || '—'}` : '';
   const reset = () => { setGive(zero()); setGet(zero()); setAny(0); };
 
   const send = async () => {
@@ -35,14 +40,14 @@ export function TradePanel({ env, counterTo, onClose }: { env: GameEnvelope; cou
       : await store.act({ type: 'offerTrade', give: nz(give), get: nz(get), ...(any ? { getAny: any } : {}) });
     if (ok) onClose();
   };
-  const bank = async () => { if (await store.act({ type: 'bankTrade', give: g!, get: t!, times: get[t!] })) reset(); };
+  const bank = async () => { if (await store.act({ type: 'bankTrade', give: nz(give), get: nz(get) })) reset(); };
 
   return (
     <div className="tp" role="dialog" aria-label={counterTo ? 'Counter offer' : 'Trade'}>
       <div className="tp-main">
         <div className="tp-row tp-palette" aria-label="Cards you can ask for">
           {RESOURCES.map((r) => <button key={r} className="tp-card" data-pal={r} onClick={() => get[r] < 19 && setGet({ ...get, [r]: get[r] + 1 })} title={`Ask for ${r}`}><CardFace res={r} className="tc" /></button>)}
-          {!counterTo && <button className="tp-card" data-pal="any" onClick={() => any < 5 && setAny(any + 1)} title="Any card — the other player chooses"><AnyCard className="tc" /></button>}
+          {!counterTo && tradingOn && <button className="tp-card" data-pal="any" onClick={() => any < 5 && setAny(any + 1)} title="Any card — the other player chooses"><AnyCard className="tc" /></button>}
           <span className="tp-bank-mark" aria-hidden><BankBuildingIcon /></span>
         </div>
         <div className="tp-row tp-get" data-row="get">
@@ -65,11 +70,11 @@ export function TradePanel({ env, counterTo, onClose }: { env: GameEnvelope; cou
           {v.yourDevCards.length > 0 && <><span className="vsep" /><DevFace n={v.yourDevCards.length} className="tc dim" /></>}
           {RESOURCES.every((r) => hand[r] === 0) && <span className="tp-hint">You have no cards</span>}
         </div>
-        {(overlap || hint) && <div className={`tp-note ${overlap ? 'bad' : ''}`}>{overlap ? 'You can’t trade a resource for the same resource.' : hint}</div>}
+        {note && <div className={`tp-note ${overlap || (giveTypes.length > 0 && !chk.ok && !playersOk) ? 'bad' : ''}`} data-note>{note}</div>}
       </div>
       <div className="tp-side">
-        {!counterTo && <button className={`abtn tp-btn ${bankOk ? '' : 'off'}`} disabled={!bankOk} onClick={bank} data-trade="bank" title={bankOk ? 'Trade with the bank' : 'Bank: give 4 (3 or 2 with a port) of one card for 1 of another'}><BankBuildingIcon />{bankOk && <CheckBadge />}</button>}
-        <button className={`abtn tp-btn ${playersOk ? '' : 'off'}`} disabled={!playersOk} onClick={send} data-trade="players" title={counterTo ? 'Send counter-offer' : 'Offer to the other players'}><GroupIcon size={46} />{playersOk && <CheckBadge />}</button>
+        {!counterTo && <button className={`abtn tp-btn ${bankOk ? '' : 'off'}`} disabled={!bankOk} onClick={bank} data-trade="bank" title={bankOk ? 'Trade with the bank' : chk.reason ?? 'Trade with the bank'}><BankBuildingIcon />{bankOk && <CheckBadge />}</button>}
+        <button className={`abtn tp-btn ${playersOk ? '' : 'off'}`} disabled={!playersOk} onClick={send} data-trade="players" title={!tradingOn ? 'Trading between players is turned off in this game' : counterTo ? 'Send counter-offer' : 'Offer to the other players'}><GroupIcon size={46} />{playersOk && <CheckBadge />}</button>
         <button className="abtn tp-btn close" onClick={onClose} data-trade="close" title="Close"><CloseIcon /></button>
       </div>
     </div>

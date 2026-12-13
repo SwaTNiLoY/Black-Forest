@@ -167,7 +167,7 @@ describe('Victory', () => {
 describe('Lobby', () => {
   const lobby = (host: boolean, over: Partial<LobbyView> = {}): LobbyView => ({
     code: 'ABCDE', hostId: 'a', you: host ? 'a' : 'b', inGame: false, canStart: false, startBlockedReason: 'Bob is not ready',
-    settings: { maxPlayers: 4, victoryPoints: 10, turnTimerSec: null, isPublic: false, mapMode: 'random', shuffleOrder: true },
+    settings: { maxPlayers: 4, victoryPoints: 10, turnTimerSec: null, isPublic: false, mapMode: 'random', shuffleOrder: true, discardLimit: 7, discoveryBonus: false, balancedDice: false, playerTrading: true, hideBank: false, hideHandCounts: false },
     members: [{ id: 'a', name: 'Ann', color: 'red', ready: true, isBot: false, connected: true, isHost: true }, { id: 'b', name: 'Bob', color: 'blue', ready: false, isBot: false, connected: true, isHost: false }], ...over,
   });
   it('lets only the host edit settings and start; guests can ready up', () => {
@@ -184,6 +184,17 @@ describe('Lobby', () => {
     expect(screen.queryByText('Start game')).toBeNull();
     fireEvent.click(screen.getByText("I'm ready")); expect(ready).toHaveBeenCalledWith(true);
     void start;
+  });
+  it('the host can switch on house rules; guests see them but cannot change them', () => {
+    const settings = vi.spyOn(store, 'setSettings').mockResolvedValue({ ok: true });
+    const a = render(<Lobby lobby={lobby(true)} />);
+    fireEvent.click(screen.getByLabelText('Hide the bank’s cards')); expect(settings).toHaveBeenLastCalledWith({ hideBank: true });
+    fireEvent.click(screen.getByLabelText('Balanced dice')); expect(settings).toHaveBeenLastCalledWith({ balancedDice: true });
+    fireEvent.click(screen.getByLabelText('Allow trading between players')); expect(settings).toHaveBeenLastCalledWith({ playerTrading: false });
+    fireEvent.change(screen.getByDisplayValue('7 cards'), { target: { value: '9' } }); expect(settings).toHaveBeenLastCalledWith({ discardLimit: 9 });
+    a.unmount();
+    render(<Lobby lobby={lobby(false)} />);
+    expect((screen.getByLabelText('Hide the bank’s cards') as HTMLInputElement).disabled).toBe(true);
   });
 });
 
@@ -232,7 +243,7 @@ describe('Colonist-style HUD', () => {
     const log = [
       { seq: 1, t: 0, ev: { type: 'roll', player: 'p1', dice: [4, 3], sum: 7 } },
       { seq: 2, t: 0, ev: { type: 'produce', sum: 8, gains: { p2: { wood: 2, brick: 0, sheep: 1, wheat: 0, ore: 0 } }, shortage: [], sources: [] } },
-      { seq: 3, t: 0, ev: { type: 'bankTrade', player: 'p1', give: 'wood', get: 'ore', ratio: 4, times: 1 } },
+      { seq: 3, t: 0, ev: { type: 'bankTrade', player: 'p1', give: { wood: 4, brick: 0, sheep: 0, wheat: 0, ore: 0 }, get: { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 1 } } },
       { seq: 4, t: 0, ev: { type: 'roll', player: 'p2', dice: [6, 1], sum: 7 } },
       { seq: 5, t: 0, ev: { type: 'steal', thief: 'p0', victim: 'p2', resource: 'sheep' } },
       { seq: 6, t: 0, ev: { type: 'islandRevealed', by: 'p0', island: 'f1', tiles: [], ports: [] } },
@@ -242,6 +253,20 @@ describe('Colonist-style HUD', () => {
     expect(container.querySelectorAll('hr').length).toBe(1); // between the two rolls
     expect(container.querySelectorAll('[data-card="wood"]').length).toBe(2 + 4); // got 2 + gave 4
     expect(container.textContent).toContain('You stole'); expect(container.textContent).toContain('uncovered a new hex');
+  });
+  it('hides the bank and opponents’ hand sizes when the host chose those options', () => {
+    let s = toMain(game(3, 4)); s = { ...s, config: { ...s.config, hideBank: true, hideHandCounts: true } };
+    const { container } = render(<GameScreen env={envOf(s, 'p0')} hostId="p0" />);
+    const bankCounts = [...container.querySelectorAll('.pn.bank .cf-count')].map((n) => n.textContent);
+    expect(bankCounts).toHaveLength(6); expect(bankCounts.every((x) => x === '?')).toBe(true);
+    expect(container.querySelector('[data-player="p1"] .pc-stat .cf-count')!.textContent).toBe('?');
+    const mine = container.querySelector('[data-player="p0"] .pc-stat .cf-count')!.textContent;
+    expect(mine).not.toBe('?'); // your own hand is always visible
+    cleanup();
+    const open = render(<GameScreen env={envOf(toMain(game(3, 4)), 'p0')} hostId="p0" />);
+    const shown = [...open.container.querySelectorAll('.pn.bank .cf-count')].map((n) => Number(n.textContent));
+    expect(shown.slice(0, 5).every((n) => n > 0 && n <= 19)).toBe(true); // never above 19, however many players
+    expect(shown[5]).toBe(25);
   });
   it('chat sends trimmed messages through the store', () => {
     const send = vi.spyOn(store, 'sendChat').mockResolvedValue({ ok: true });

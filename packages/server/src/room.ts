@@ -8,7 +8,10 @@ export type { GameEnvelope, LobbyView, LogEntry, RoomSettings };
 export class RoomError extends Error {}
 const bad = (m: string): never => { throw new RoomError(m); };
 
-export const DEFAULT_SETTINGS: RoomSettings = { maxPlayers: 4, victoryPoints: 10, turnTimerSec: null, isPublic: false, mapMode: 'random', shuffleOrder: true };
+export const DEFAULT_SETTINGS: RoomSettings = {
+  maxPlayers: 4, victoryPoints: 10, turnTimerSec: null, isPublic: false, mapMode: 'random', shuffleOrder: true,
+  discardLimit: 7, discoveryBonus: false, balancedDice: false, playerTrading: true, hideBank: false, hideHandCounts: false,
+};
 export const PREDEFINED_SEED = 2026;
 
 export interface Member {
@@ -59,6 +62,10 @@ export function sanitizeSettings(patch: unknown, cur: RoomSettings, minTimer: nu
   if ('turnTimerSec' in p) out.turnTimerSec = p.turnTimerSec === null ? null : int(p.turnTimerSec, minTimer, 600, 'Turn timer');
   if ('isPublic' in p) { if (typeof p.isPublic !== 'boolean') bad('Invalid privacy'); out.isPublic = p.isPublic as boolean; }
   if ('shuffleOrder' in p) { if (typeof p.shuffleOrder !== 'boolean') bad('Invalid setting'); out.shuffleOrder = p.shuffleOrder as boolean; }
+  if ('discardLimit' in p) out.discardLimit = int(p.discardLimit, 7, 15, 'Discard limit');
+  for (const k of ['discoveryBonus', 'balancedDice', 'playerTrading', 'hideBank', 'hideHandCounts'] as const) {
+    if (k in p) { if (typeof p[k] !== 'boolean') bad('Invalid setting'); out[k] = p[k] as boolean; }
+  }
   if ('mapMode' in p) { if (p.mapMode !== 'random' && p.mapMode !== 'predefined') bad('Invalid map mode'); out.mapMode = p.mapMode as RoomSettings['mapMode']; }
   return out;
 }
@@ -214,6 +221,7 @@ export class Room {
       victoryPoints: s.victoryPoints, turnTimerSec: s.turnTimerSec,
       mapSeed: s.mapMode === 'predefined' ? PREDEFINED_SEED : randomInt(1, 2 ** 31 - 1),
       shufflePlayers: s.shuffleOrder, colors, rand: secureRand,
+      rules: { discardLimit: s.discardLimit, discoveryBonus: s.discoveryBonus, balancedDice: s.balancedDice, playerTrading: s.playerTrading, hideBank: s.hideBank, hideHandCounts: s.hideHandCounts },
     });
     this.log = []; this.seq = 0; this.seenActions.clear(); this.actorKey = '';
     this.logEvents([{ type: 'gameStart', order: this.game.order }]);
@@ -421,7 +429,7 @@ export class Room {
   }
   static restore(snap: RoomSnapshot, deps: RoomDeps): Room {
     const r = new Room(snap.code, deps);
-    r.hostId = snap.hostId; r.settings = snap.settings; r.members = snap.members; r.game = snap.game; r.log = snap.log; r.seq = snap.seq; r.createdAt = snap.createdAt;
+    r.hostId = snap.hostId; r.settings = { ...DEFAULT_SETTINGS, ...snap.settings }; r.members = snap.members; r.game = snap.game; r.log = snap.log; r.seq = snap.seq; r.createdAt = snap.createdAt;
     // everyone is offline after a restart; give humans the normal reconnect window
     for (const m of r.members) if (!m.isBot) m.connected = false;
     if (r.game) {

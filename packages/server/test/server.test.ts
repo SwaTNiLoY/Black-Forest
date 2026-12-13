@@ -190,3 +190,30 @@ describe('chat and pacing', () => {
     expect(g.bots[botId]).toBe(true); expect(g.bots[g.view.you]).toBe(false);
   });
 });
+
+describe('house rules', () => {
+  it('validates and applies the room options to the game', async () => {
+    ctx = await boot();
+    const a = ctx.client(); await a.create('Host', { maxPlayers: 2, shuffleOrder: false });
+    expect((await a.call('room:settings', { settings: { discardLimit: 3 } })).error).toMatch(/7-15/);
+    expect((await a.call('room:settings', { settings: { hideBank: 'yes' } })).ok).toBe(false);
+    expect((await a.call('room:settings', { settings: { discardLimit: 9, hideBank: true, hideHandCounts: true, balancedDice: true, discoveryBonus: true, playerTrading: false } })).ok).toBe(true);
+    await a.call('room:addBot'); expect((await a.call('room:start')).ok).toBe(true);
+    const g = await a.until(() => a.game);
+    expect(g.view.config).toMatchObject({ discardLimit: 9, hideBank: true, hideHandCounts: true, balancedDice: true, discoveryBonus: true, playerTrading: false });
+    expect(g.view.bankCounts.wood).toBe(99); // placeholder, not the real count
+    const botId = g.view.players.find((p) => p.id !== g.view.you)!.id;
+    expect(g.view.players.find((p) => p.id === botId)!.resourceCount).toBe(-1);
+    expect(ctx.server.rooms.get(a.session!.code)!.game!.bank.wood).toBe(19);
+  });
+  it('plain rooms keep the standard rules and a 19-card bank, whatever the table size', async () => {
+    ctx = await boot();
+    const a = ctx.client(); await a.create('Host', { maxPlayers: 6 });
+    for (let i = 0; i < 5; i++) await a.call('room:addBot');
+    await a.call('room:start');
+    const g = await a.until(() => a.game);
+    expect(g.view.config).toMatchObject({ discardLimit: 7, hideBank: false, playerTrading: true });
+    expect(g.view.bankCounts).toEqual({ wood: 19, brick: 19, sheep: 19, wheat: 19, ore: 19 });
+    expect(g.view.devDeckCount).toBe(25);
+  });
+});

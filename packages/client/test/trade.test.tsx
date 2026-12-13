@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act as rtlAct, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { applyAction, chooseBotAction, createGame, getView, hexCorners, hexKey, mulberry32, type GameEnvelope, type GameState, type TradeOffer } from '@bf/shared';
+import { applyAction, chooseBotAction, createGame, edgeEnds, getView, hexCorners, hexKey, mulberry32, type GameEnvelope, type GameState, type TradeOffer } from '@bf/shared';
 import { GameScreen } from '../src/game/GameScreen';
 import { TradeOffers, TradePanel } from '../src/game/Trade';
 import { store } from '../src/store';
@@ -53,7 +53,7 @@ describe('trade window', () => {
     click(q(container, '[data-hand="wood"]'));
     expect(bank.disabled).toBe(false); expect(bank.querySelector('.check-badge')).not.toBeNull();
     click(bank);
-    expect(act).toHaveBeenCalledWith({ type: 'bankTrade', give: 'wood', get: 'ore', times: 1 });
+    expect(act).toHaveBeenCalledWith({ type: 'bankTrade', give: { wood: 4 }, get: { ore: 1 } });
     await rtlAct(async () => { await Promise.resolve(); });
     // the rows reset after the bank trade; now offer to players
     click(q(container, '[data-pal="ore"]')); click(q(container, '[data-pal="any"]')); click(q(container, '[data-hand="wood"]'));
@@ -85,6 +85,48 @@ describe('trade window', () => {
     click(q(container, '[data-pal="wood"]')); // ask for one more wood
     click(q(container, '[data-trade="players"]'));
     expect(act).toHaveBeenCalledWith({ type: 'counterTrade', tradeId: 't1', give: { ore: 1 }, get: { wood: 3 } });
+  });
+});
+
+describe('bank trades with several cards', () => {
+  const withPort = (s: GameState) => ({ ...s, players: s.players.map((p, i) => (i === 0 ? { ...p, settlements: [...p.settlements, edgeEnds(s.map.ports[0]!.edge)[0]!] } : p)) });
+  it('at a 2:1 port, 4 cards buy 2 cards of your choice (any mix), with a live explanation', () => {
+    const act = vi.spyOn(store, 'act').mockResolvedValue(true);
+    const s = withHand(withPort(toMain()), 'p0', { wood: 6, brick: 4 });
+    const { container } = render(<TradePanel env={envOf(s)} onClose={() => {}} />);
+    const bank = q(container, '[data-trade="bank"]') as HTMLButtonElement, note = () => q(container, '[data-note]')!.textContent;
+    expect(note()).toMatch(/Bank rates: .*wood 2:1.*brick 4:1/);
+    for (let i = 0; i < 3; i++) click(q(container, '[data-hand="wood"]')); // 3 wood is not a multiple of 2
+    expect(bank.disabled).toBe(true); expect(note()).toMatch(/Give 2 wood for each card/);
+    click(q(container, '[data-hand="wood"]'));  // 4 wood = 2 cards
+    expect(note()).toMatch(/worth 2 cards/); expect(bank.disabled).toBe(true); // …but nothing chosen yet
+    click(q(container, '[data-pal="ore"]'));
+    expect(bank.disabled).toBe(true); expect(note()).toMatch(/choose 2/); // only 1 of 2 chosen
+    click(q(container, '[data-pal="wheat"]'));
+    expect(bank.disabled).toBe(false); expect(note()).toMatch(/4 cards → 2 cards of your choice/);
+    click(bank);
+    expect(act).toHaveBeenCalledWith({ type: 'bankTrade', give: { wood: 4 }, get: { ore: 1, wheat: 1 } });
+  });
+  it('mixed rates add up: 2 wood (2:1) + 4 brick (4:1) buy 2 cards; 4 brick alone cannot buy 2', () => {
+    const s = withHand(withPort(toMain()), 'p0', { wood: 2, brick: 8 });
+    const { container } = render(<TradePanel env={envOf(s)} onClose={() => {}} />);
+    const bank = q(container, '[data-trade="bank"]') as HTMLButtonElement;
+    for (let i = 0; i < 2; i++) click(q(container, '[data-hand="wood"]'));
+    for (let i = 0; i < 4; i++) click(q(container, '[data-hand="brick"]'));
+    click(q(container, '[data-pal="ore"]')); click(q(container, '[data-pal="ore"]'));
+    expect(bank.disabled).toBe(false);
+    click(q(container, '[data-pal="sheep"]')); // 3 asked, only 2 earned
+    expect(bank.disabled).toBe(true); expect(q(container, '[data-note]')!.textContent).toMatch(/worth 2 cards/);
+  });
+  it('plain 4:1 still works, and a trade may be turned off for players but not for the bank', () => {
+    const base = withHand(toMain(), 'p0', { wood: 8 });
+    const off = { ...base, config: { ...base.config, playerTrading: false } };
+    const { container } = render(<TradePanel env={envOf(off)} onClose={() => {}} />);
+    expect(q(container, '[data-pal="any"]')).toBeNull();
+    for (let i = 0; i < 8; i++) click(q(container, '[data-hand="wood"]'));
+    click(q(container, '[data-pal="ore"]')); click(q(container, '[data-pal="ore"]'));
+    expect((q(container, '[data-trade="bank"]') as HTMLButtonElement).disabled).toBe(false);
+    expect((q(container, '[data-trade="players"]') as HTMLButtonElement).disabled).toBe(true);
   });
 });
 

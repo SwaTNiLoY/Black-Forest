@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyAction, edgeEnds, getBoard, getView, hexCorners, hexEdgeKey, hexKey, legalRoadEdges, legalSettlementVertices, longestRoadLength,
+  applyAction, createGame, edgeEnds, getBoard, getView, hexCorners, hexEdgeKey, hexKey, legalRoadEdges, legalSettlementVertices, longestRoadLength,
   redactEvent, tradeRatios, TERRAIN_RESOURCE, totalPoints, publicPoints, type GameState,
 } from '../src';
-import { MAIN_NUMBERED, act, dice, fresh, give, key, newGame, rejected } from './helpers';
+import { MAIN_NUMBERED, act, checkConservation, dice, fresh, give, ids, key, newGame, rejected } from './helpers';
 
 describe('setup phase', () => {
   it('uses snake order, enforces the distance rule and pays the second settlement', () => {
@@ -387,5 +387,116 @@ describe('opening placement can never get stuck', () => {
     // in the normal game the fog rule is strict again
     const main = fresh(2, 5); main.step = 'main'; main.players[0]!.roads.push(hexEdgeKey(hexKey(1, -3), 5));
     expect(legalSettlementVertices(main, 'p0').every((v) => getBoard(main.map).vertices.get(v)!.hexes.every((h) => getBoard(main.map).tiles.get(h)!.island === 'main'))).toBe(true);
+  });
+});
+
+describe('bank trades with several cards at once', () => {
+  const portVertex = (s: GameState) => edgeEnds(s.map.ports[0]!.edge)[0]!;
+  it('a 2:1 port turns 4 cards into 2 cards of your choice (any mix), 6 into 3, and so on', () => {
+    let s = fresh(3); s.step = 'main'; give(s, 'p0', { wood: 10, brick: 4, sheep: 1 });
+    s.players[0]!.settlements.push(portVertex(s));
+    expect(tradeRatios(s, 'p0')).toMatchObject({ wood: 2, brick: 4 });
+    let t = act(s, 'p0', { type: 'bankTrade', give: { wood: 4 }, get: { ore: 1, wheat: 1 } }); // 4 wood -> 2 different cards
+    expect(t.players[0]!.resources).toMatchObject({ wood: 6, ore: 1, wheat: 1 });
+    t = act(s, 'p0', { type: 'bankTrade', give: { wood: 6 }, get: { ore: 3 } }); // 6 wood -> 3 ore
+    expect(t.players[0]!.resources).toMatchObject({ wood: 4, ore: 3 });
+    t = act(s, 'p0', { type: 'bankTrade', give: { wood: 2, brick: 4 }, get: { ore: 1, wheat: 1 } }); // mixed rates: 1 + 1 cards
+    expect(t.players[0]!.resources).toMatchObject({ wood: 8, brick: 0, ore: 1, wheat: 1 });
+    expect(t.bank.wood).toBe(19 - 10 + 2); // the bank took the cards that were given
+  });
+  it('rejects bad exchanges and never lets the bank or a hand go negative', () => {
+    let s = fresh(3); s.step = 'main'; give(s, 'p0', { wood: 8, brick: 3 });
+    s.players[0]!.settlements.push(portVertex(s));
+    expect(rejected(s, 'p0', { type: 'bankTrade', give: { wood: 3 }, get: { ore: 1 } })).toMatch(/Give 2 wood/); // not a multiple of the rate
+    expect(rejected(s, 'p0', { type: 'bankTrade', give: { brick: 3 }, get: { ore: 1 } })).toMatch(/Give 4 brick/); // brick has no port
+    expect(rejected(s, 'p0', { type: 'bankTrade', give: { wood: 4 }, get: { ore: 1 } })).toMatch(/worth 2 cards/); // asked for too few
+    expect(rejected(s, 'p0', { type: 'bankTrade', give: { wood: 2 }, get: { ore: 2 } })).toMatch(/worth 1 card/); // asked for too many
+    expect(rejected(s, 'p0', { type: 'bankTrade', give: { wood: 2 }, get: { wood: 1 } })).toMatch(/same resource/);
+    expect(rejected(s, 'p0', { type: 'bankTrade', give: { wood: 10 }, get: { ore: 5 } })).toMatch(/Not enough/);
+    expect(rejected(s, 'p0', { type: 'bankTrade', give: { wood: 4 }, get: {} })).toMatch(/worth 2/);
+    s.bank.ore = 1;
+    expect(rejected(s, 'p0', { type: 'bankTrade', give: { wood: 4 }, get: { ore: 2 } })).toMatch(/bank does not have/);
+    expect(rejected(s, 'p1', { type: 'bankTrade', give: { wood: 4 }, get: { ore: 2 } })).toMatch(/turn/);
+  });
+  it('the old one-resource form still works (4:1 and times)', () => {
+    let s = fresh(3); s.step = 'main'; give(s, 'p0', { wood: 8 });
+    s = act(s, 'p0', { type: 'bankTrade', give: 'wood', get: 'ore', times: 2 });
+    expect(s.players[0]!.resources).toMatchObject({ wood: 0, ore: 2 });
+  });
+});
+
+describe('bank size and development cards', () => {
+  it('the bank holds 19 of each resource and 25 development cards at EVERY table size', () => {
+    for (const n of [2, 4, 5, 6, 7, 8]) {
+      const s = newGame(n, 3);
+      for (const r of ['wood', 'brick', 'sheep', 'wheat', 'ore'] as const) expect(s.bank[r]).toBe(19);
+      expect(s.devDeck).toHaveLength(25);
+      expect(getView(s, 'p0').bankCounts.wood).toBe(19);
+    }
+  });
+  it('buying takes a card from the deck; playing one never puts it back', () => {
+    let s = fresh(3); s.step = 'main'; give(s, 'p0', { sheep: 2, wheat: 2, ore: 2 });
+    s = act(s, 'p0', { type: 'buyDevCard' });
+    expect(s.devDeck).toHaveLength(24); expect(s.players[0]!.devCards).toHaveLength(1);
+    s.players[0]!.devCards = [{ type: 'knight', boughtTurn: 0 }]; // pretend it is an older knight so it can be played now
+    const hex = key(MAIN_NUMBERED(s).find((t) => key(t) !== s.robber)!);
+    s = act(s, 'p0', { type: 'playKnight', hex });
+    expect(s.devDeck).toHaveLength(24); // unchanged by playing
+    expect(s.players[0]!.devCards).toHaveLength(0); // gone from the hand…
+    expect(s.devPlayed).toEqual(['knight']);
+    expect(getView(s, 'p1').devDeckCount).toBe(24);
+    checkConservation(s);
+  });
+});
+
+describe('house rules', () => {
+  const rules = (r: object, n = 3) => createGame({ id: 'g', players: ids(n), mapSeed: 7, shufflePlayers: false, rules: r });
+  it('balanced dice deal each of the 36 combinations exactly once per bag', () => {
+    let s = rules({ balancedDice: true }); s.step = 'roll'; s.turnNumber = 1; s.current = 'p0';
+    const seen = new Map<string, number>();
+    for (let i = 0; i < 36; i++) {
+      const r = applyAction({ ...s, step: 'roll', discard: {}, dice: null }, 'p0', { type: 'roll' });
+      if (!r.ok) throw new Error(r.error);
+      s = { ...r.state, step: 'roll', discard: {}, dice: null };
+      const d = r.state.dice!; seen.set(d.join('-'), (seen.get(d.join('-')) ?? 0) + 1);
+    }
+    expect(seen.size).toBe(36); expect([...seen.values()].every((n) => n === 1)).toBe(true);
+  });
+  it('the discard limit is configurable (9 means 10+ cards must be discarded)', () => {
+    let s = rules({ discardLimit: 9 }); s.step = 'roll'; s.turnNumber = 1; s.current = 'p0';
+    give(s, 'p1', { wood: 5, brick: 4 }); give(s, 'p2', { wood: 5, brick: 5 });
+    s = act(s, 'p0', { type: 'roll' }, dice(7));
+    expect(s.discard).toEqual({ p2: 5 });
+    expect(() => rules({ discardLimit: 3 })).toThrow();
+  });
+  it('discovery bonus gives one card of the uncovered hex; off by default', () => {
+    for (const bonus of [false, true]) {
+      let s = createGame({ id: 'g', players: ids(3), mapSeed: 5, shufflePlayers: false, rules: { discoveryBonus: bonus } });
+      s.step = 'main'; s.turnNumber = 1; s.current = 'p0';
+      const tile = hexKey(1, -3);
+      s.players[0]!.settlements.push(hexCorners(tile)[2]!); give(s, 'p0', { wood: 1, brick: 1 });
+      const target = s.map.tiles.find((t) => t.q === 2 && t.r === -4)!;
+      const r = applyAction(s, 'p0', { type: 'buildRoad', edge: hexEdgeKey(tile, 1) });
+      if (!r.ok) throw new Error(r.error);
+      const res = TERRAIN_RESOURCE[target.terrain];
+      const got = res ? r.state.players[0]!.resources[res] : 0;
+      expect(got).toBe(bonus && res ? 1 : 0);
+      if (bonus && res) expect(r.events.find((e) => e.type === 'islandRevealed')!.bonus).toBe(res);
+    }
+  });
+  it('player trading can be switched off (bank trades still work)', () => {
+    let s = rules({ playerTrading: false }); s.step = 'main'; s.turnNumber = 1; s.current = 'p0'; give(s, 'p0', { wood: 4 });
+    expect(rejected(s, 'p0', { type: 'offerTrade', give: { wood: 1 }, get: { ore: 1 } })).toMatch(/turned off/);
+    s = act(s, 'p0', { type: 'bankTrade', give: { wood: 4 }, get: { ore: 1 } });
+    expect(s.players[0]!.resources.ore).toBe(1);
+  });
+  it('hidden bank and hidden hand sizes are not sent to clients, but the server still knows them', () => {
+    const s = rules({ hideBank: true, hideHandCounts: true }); give(s, 'p1', { wood: 3 }); give(s, 'p0', { ore: 2 });
+    const v = getView(s, 'p0');
+    expect(v.bankCounts.wood).toBe(99); expect(v.devDeckCount).toBe(99); expect(JSON.stringify(v)).not.toContain('"wood":16');
+    expect(v.players.find((p) => p.id === 'p1')!.resourceCount).toBe(-1);
+    expect(v.players.find((p) => p.id === 'p0')!.resourceCount).toBe(2); // you always see your own
+    expect(s.bank.wood).toBe(16);
+    const open = getView(rules({}), 'p0'); expect(open.bankCounts.wood).toBe(19);
   });
 });

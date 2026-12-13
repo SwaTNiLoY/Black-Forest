@@ -161,7 +161,7 @@ export function GameScreen({ env, hostId }: { env: GameEnvelope; hostId: string 
       <div className={`cg-right ${sheet ? 'open' : ''}`}>
         <LogPanel log={log} env={env} />
         <ChatPanel messages={chat} you={v.you} colors={nameColors} onSend={(t) => store.sendChat(t)} />
-        <BankPanel bank={v.bankCounts} deck={v.devDeckCount} />
+        <BankPanel bank={v.bankCounts} deck={v.devDeckCount} hidden={v.config.hideBank} />
         <div className="cg-players">
           {others.map((p) => <PlayerCard key={p.id} p={p} me={false} active={p.id === v.current && v.step !== 'finished'} bot={!!env.bots[p.id]} bc={!!env.botControlled[p.id]} connected={!!env.connected[p.id]} hiddenPoints={0} total={p.points} />)}
           <PlayerCard p={me} me active={myTurn && v.step !== 'finished'} bot={false} bc={false} connected hiddenPoints={v.yourHiddenPoints} total={v.yourPoints} />
@@ -201,6 +201,7 @@ export function GameScreen({ env, hostId }: { env: GameEnvelope; hostId: string 
       {modal === 'info' && (
         <Modal title="Game info" onClose={() => setModal(null)}>
           <p>Room <b className="room-code-inline">{code}</b> · first to <b>{v.config.victoryPoints}</b> victory points wins.</p>
+          <p className="muted small">{[v.config.hideBank && 'Bank hidden', v.config.hideHandCounts && 'Hand sizes hidden', v.config.balancedDice && 'Balanced dice', v.config.discoveryBonus && 'Discovery bonus', !v.config.playerTrading && 'No player trading', v.config.discardLimit !== 7 && `Discard above ${v.config.discardLimit}`].filter(Boolean).join(' · ') || 'Standard rules'}</p>
           <p className="muted">Invite link: {`${location.origin}/?room=${code}`}</p>
           <div className="row"><button className="btn" onClick={() => navigator.clipboard?.writeText(`${location.origin}/?room=${code}`)}>Copy invite link</button></div>
         </Modal>

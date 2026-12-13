@@ -19,7 +19,7 @@ export const CARD_COLORS: Record<Resource, [string, string, string]> = {
 };
 
 /** A resource card (the supplied artwork). `n` shows a count badge. */
-export function CardFace({ res, n, className = '' }: { res: Resource; n?: number; className?: string }) {
+export function CardFace({ res, n, className = '' }: { res: Resource; n?: number | string; className?: string }) {
   return (
     <span className={`cardface img ${className}`} data-card={res}>
       <img src={CARD_IMG[res]} alt={res} draggable={false} />
@@ -27,7 +27,7 @@ export function CardFace({ res, n, className = '' }: { res: Resource; n?: number
     </span>
   );
 }
-export function UnknownCard({ n, className = '' }: { n?: number; className?: string }) {
+export function UnknownCard({ n, className = '' }: { n?: number | string; className?: string }) {
   return (
     <span className={`cardface unknown ${className}`}>
       <svg viewBox="0 0 24 30" width="62%" aria-hidden><text x="12" y="25" textAnchor="middle" fontSize="28" fontWeight="900" fill="#cfe0ff" stroke="#1d3d99" strokeWidth=".6">?</text></svg>
@@ -37,7 +37,7 @@ export function UnknownCard({ n, className = '' }: { n?: number; className?: str
 }
 const DEV_LABEL: Record<string, string> = { knight: 'Knight', roadBuilding: 'Roads', yearOfPlenty: 'Plenty', monopoly: 'Monopoly', victoryPoint: '+1 VP' };
 /** Development card (the supplied artwork); `type` adds a label ribbon, no type shows the plain back. */
-export function DevFace({ type, n, className = '' }: { type?: string; n?: number; className?: string }) {
+export function DevFace({ type, n, className = '' }: { type?: string; n?: number | string; className?: string }) {
   return (
     <span className={`cardface img dev ${className}`} data-dev={type}>
       <img src={CARD_IMG.dev} alt="development card" draggable={false} />

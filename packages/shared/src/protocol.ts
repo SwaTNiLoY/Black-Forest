@@ -8,6 +8,13 @@ export interface RoomSettings {
   isPublic: boolean;
   mapMode: 'random' | 'predefined';
   shuffleOrder: boolean;
+  /** house rules */
+  discardLimit: number;
+  discoveryBonus: boolean;
+  balancedDice: boolean;
+  playerTrading: boolean;
+  hideBank: boolean;
+  hideHandCounts: boolean;
 }
 export interface LogEntry { seq: number; t: number; ev: GameEvent }
 export interface LobbyView {

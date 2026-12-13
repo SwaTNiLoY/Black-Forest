@@ -36,7 +36,7 @@ export function describe(ev: GameEvent, name: (id: string) => string): string | 
     case 'steal': return e.none ? `${name(e.thief)} tried to steal from ${name(e.victim)}, who had nothing` : `${name(e.thief)} stole ${e.resource ? `1 ${e.resource}` : 'a card'} from ${name(e.victim)}`;
     case 'mustDiscard': return `Players with more than 7 cards must discard half: ${Object.keys(e.players).map(name).join(', ')}`;
     case 'discard': return `${name(e.player)} discarded ${e.count} cards`;
-    case 'bankTrade': return `${name(e.player)} traded ${e.ratio * e.times} ${e.give} for ${e.times} ${e.get} (${e.ratio}:1)`;
+    case 'bankTrade': return `${name(e.player)} traded ${handText(e.give)} to the bank for ${handText(e.get)}`;
     case 'offerTrade': return `${name(e.trade.from)} offers ${handText(e.trade.give)} for ${handText(e.trade.get)}`;
     case 'trade': return `${name(e.from)} traded ${handText(e.give)} with ${name(e.with)} for ${handText(e.get)}`;
     case 'rejectTrade': return `${name(e.player)} declined the trade`;

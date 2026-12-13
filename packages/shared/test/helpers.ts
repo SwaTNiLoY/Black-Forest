@@ -51,6 +51,10 @@ export function playOut(s0: GameState, maxActions = 20000, seed = 11) {
   return { s, n };
 }
 export function checkConservation(s: GameState) {
+  // every development card is either in the deck, in a hand, or already played — never duplicated or returned
+  const sup = s.config.supply, total = sup.knight + sup.roadBuilding + sup.yearOfPlenty + sup.monopoly + sup.victoryPoint;
+  const inHands = s.players.reduce((a, p) => a + p.devCards.length, 0);
+  if (s.devDeck.length + inHands + s.devPlayed.length !== total) throw new Error(`development cards not conserved: ${s.devDeck.length}+${inHands}+${s.devPlayed.length} != ${total}`);
   for (const r of RESOURCES) {
     const total = s.bank[r] + s.players.reduce((a, p) => a + p.resources[r], 0);
     if (total !== s.config.supply.resource) throw new Error(`resource ${r} not conserved: ${total}`);

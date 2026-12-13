@@ -49,7 +49,18 @@ export interface GameConfig {
   victoryPoints: number;
   mapSeed: number;
   turnTimerSec: number | null;
+  /** players holding MORE than this many cards must discard half when a 7 is rolled */
   discardLimit: number;
+  /** uncovering a land hex gives the builder one card of that hex's resource */
+  discoveryBonus: boolean;
+  /** dice come from a shuffled bag of all 36 combinations instead of pure chance */
+  balancedDice: boolean;
+  /** players may trade with each other (the bank is always available) */
+  playerTrading: boolean;
+  /** clients are not told how many cards the bank holds */
+  hideBank: boolean;
+  /** clients are not told how many cards opponents hold */
+  hideHandCounts: boolean;
   supply: { resource: number; knight: number; roadBuilding: number; yearOfPlenty: number; monopoly: number; victoryPoint: number };
 }
 
@@ -103,6 +114,10 @@ export interface GameState {
   bank: ResourceHand;
   devDeck: DevCardType[];
   devPlayedThisTurn: boolean;
+  /** development cards that have been played (they leave the game; they never return to the bank) */
+  devPlayed: DevCardType[];
+  /** remaining dice outcomes when balancedDice is on */
+  diceBag: number[];
   freeRoads: number;
   discard: Record<string, number>;
   trade: TradeOffer | null;
@@ -128,7 +143,9 @@ export type Action =
   | { type: 'finishRoadBuilding' }
   | { type: 'playYearOfPlenty'; resources: [Resource, Resource] }
   | { type: 'playMonopoly'; resource: Resource }
+  /** either one resource for another (`times` units), or any mix of cards on both sides */
   | { type: 'bankTrade'; give: Resource; get: Resource; times?: number }
+  | { type: 'bankTrade'; give: Partial<ResourceHand>; get: Partial<ResourceHand> }
   | { type: 'offerTrade'; give: Partial<ResourceHand>; get: Partial<ResourceHand>; getAny?: number; to?: string[] }
   | { type: 'acceptTrade'; tradeId: string; pick?: Partial<ResourceHand> }
   | { type: 'rejectTrade'; tradeId: string }

@@ -41,12 +41,12 @@ function LogLine({ ev, env }: { ev: GameEvent; env: GameEnvelope }) {
       : <Who id={e.thief}>{e.thief === v.you ? 'You' : <Name id={e.thief} />} stole {e.resource ? <Mini r={e.resource} /> : <UnknownCard className="mini" />} from {e.victim === v.you ? 'you' : <Name id={e.victim} />}</Who>;
     case 'mustDiscard': return <p className="logline sys">Players with 8+ cards must discard half.</p>;
     case 'discard': return <Who id={e.player}><Name id={e.player} /> discarded {e.resources ? <Cards h={e.resources} /> : `${e.count} cards`}</Who>;
-    case 'bankTrade': return <Who id={e.player}><Name id={e.player} /> gave bank {Array.from({ length: e.ratio * e.times }, (_, i) => <Mini key={i} r={e.give} />)} and took {Array.from({ length: e.times }, (_, i) => <Mini key={i} r={e.get} />)}</Who>;
+    case 'bankTrade': return <Who id={e.player}><Name id={e.player} /> gave bank <Cards h={e.give} /> and took <Cards h={e.get} /></Who>;
     case 'offerTrade': return <Who id={e.trade.from}><Name id={e.trade.from} /> offers <Cards h={e.trade.give} /> for <Cards h={e.trade.get} /></Who>;
     case 'trade': return <Who id={e.from}><Name id={e.from} /> traded <Cards h={e.give} /> with <Name id={e.with} /> for <Cards h={e.get} /></Who>;
     case 'rejectTrade': return <Who id={e.player}><Name id={e.player} /> declined the trade</Who>;
     case 'tradeClosed': return <p className="logline sys">{e.reason === 'rejected' ? 'Everyone declined the trade.' : 'The trade was withdrawn.'}</p>;
-    case 'islandRevealed': return <Who id={e.by}><Name id={e.by} /> uncovered a new hex! ✨</Who>;
+    case 'islandRevealed': return <Who id={e.by}><Name id={e.by} /> uncovered a new hex! ✨{e.bonus && <> and found <Mini r={e.bonus} /></>}</Who>;
     case 'longestRoad': return <p className="logline sys">{e.holder ? <><Name id={e.holder} /> has the Longest Road ({e.length}) (+2 VP)</> : 'Nobody holds the Longest Road any more.'}</p>;
     case 'largestArmy': return <p className="logline sys"><Name id={e.holder} /> has the Largest Army (+2 VP)</p>;
     case 'timeout': return <Who id={e.player}><Name id={e.player} /> ran out of time — a bot played for them</Who>;
@@ -96,12 +96,12 @@ export function ChatPanel({ messages, you, onSend, colors }: { messages: ChatMes
 }
 
 /* ------------------------------------------------------------------ bank & players */
-export function BankPanel({ bank, deck }: { bank: ResourceHand; deck: number }) {
+export function BankPanel({ bank, deck, hidden }: { bank: ResourceHand; deck: number; hidden?: boolean }) {
   return (
     <div className="pn bank" aria-label="Bank">
       <BankIcon />
-      {RESOURCES.map((r) => <CardFace key={r} res={r} n={bank[r]} className="stack" />)}
-      <DevFace n={deck} className="stack" />
+      {RESOURCES.map((r) => <CardFace key={r} res={r} n={hidden ? '?' : bank[r]} className="stack" />)}
+      <DevFace n={hidden ? '?' : deck} className="stack" />
     </div>
   );
 }
@@ -112,8 +112,8 @@ export function PlayerCard({ p, me, active, bot, connected, bc, hiddenPoints, to
     <div className={`pc ${me ? 'me' : 'opp'} ${active ? 'active' : ''}`} data-player={p.id}>
       <div className="pc-name">{p.name}{bc && <span className="tag">Bot</span>}{!connected && !bot && <span className="tag warn">Offline</span>}</div>
       <div className="pc-av"><Avatar color={col} bot={bot} size={me ? 74 : 54} /><span className="ribbon">{me && hiddenPoints > 0 ? `${p.points} (${total})` : p.points}</span></div>
-      <div className="pc-stat" title="Resource cards"><UnknownCard n={p.resourceCount} className="sm" /></div>
-      <div className="pc-stat" title="Development cards"><DevFace n={p.devCardCount} className="sm" /></div>
+      <div className="pc-stat" title="Resource cards"><UnknownCard n={p.resourceCount < 0 ? '?' : p.resourceCount} className="sm" /></div>
+      <div className="pc-stat" title="Development cards"><DevFace n={p.devCardCount < 0 ? '?' : p.devCardCount} className="sm" /></div>
       <div className={`pc-stat ico ${p.hasLargestArmy ? 'gold' : ''}`} title="Knights played"><ArmyIcon color={p.hasLargestArmy ? '#e0b028' : me ? '#6d6a62' : '#cfcbc0'} /><b>{p.playedKnights}</b></div>
       <div className={`pc-stat ico ${p.hasLongestRoad ? 'gold' : ''}`} title="Longest road"><RoadLenIcon color={p.hasLongestRoad ? '#e0b028' : me ? '#6d6a62' : '#cfcbc0'} /><b>{p.roadLength}</b></div>
     </div>

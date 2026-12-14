@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyAction, createGame, edgeEnds, getBoard, getView, hexCorners, hexEdgeKey, hexKey, legalRoadEdges, legalSettlementVertices, longestRoadLength,
+  applyAction, chooseBotAction, createGame, edgeEnds, getBoard, mulberry32, getView, hexCorners, hexEdgeKey, hexKey, legalRoadEdges, legalSettlementVertices, longestRoadLength,
   redactEvent, tradeRatios, TERRAIN_RESOURCE, totalPoints, publicPoints, type GameState,
 } from '../src';
 import { MAIN_NUMBERED, act, checkConservation, dice, fresh, give, ids, key, newGame, rejected } from './helpers';
@@ -402,7 +402,7 @@ describe('bank trades with several cards at once', () => {
     expect(t.players[0]!.resources).toMatchObject({ wood: 4, ore: 3 });
     t = act(s, 'p0', { type: 'bankTrade', give: { wood: 2, brick: 4 }, get: { ore: 1, wheat: 1 } }); // mixed rates: 1 + 1 cards
     expect(t.players[0]!.resources).toMatchObject({ wood: 8, brick: 0, ore: 1, wheat: 1 });
-    expect(t.bank.wood).toBe(19 - 10 + 2); // the bank took the cards that were given
+    expect(t.bank.wood).toBe(19 - 10 + 2); // the bank took the cards that were given (3-player bank = 19 each)
   });
   it('rejects bad exchanges and never lets the bank or a hand go negative', () => {
     let s = fresh(3); s.step = 'main'; give(s, 'p0', { wood: 8, brick: 3 });
@@ -426,25 +426,30 @@ describe('bank trades with several cards at once', () => {
 });
 
 describe('bank size and development cards', () => {
-  it('the bank holds 19 of each resource and 25 development cards at EVERY table size', () => {
-    for (const n of [2, 4, 5, 6, 7, 8]) {
+  it('bank size grows with the table: 19/19 for 2–4, 24/26 for 5–6, 30/34 for 7–8 (resources each / development cards)', () => {
+    const expected: Array<[number, number, number]> = [[2, 19, 19], [3, 19, 19], [4, 19, 19], [5, 24, 26], [6, 24, 26], [7, 30, 34], [8, 30, 34]];
+    for (const [n, res, dev] of expected) {
       const s = newGame(n, 3);
-      for (const r of ['wood', 'brick', 'sheep', 'wheat', 'ore'] as const) expect(s.bank[r]).toBe(19);
-      expect(s.devDeck).toHaveLength(25);
-      expect(getView(s, 'p0').bankCounts.wood).toBe(19);
+      for (const r of ['wood', 'brick', 'sheep', 'wheat', 'ore'] as const) expect(s.bank[r]).toBe(res);
+      expect(s.devDeck).toHaveLength(dev);
+      expect(getView(s, 'p0').bankCounts.wood).toBe(res); expect(getView(s, 'p0').devDeckCount).toBe(dev);
+      // the deck keeps a sensible mix: mostly knights, some victory points, a few progress cards
+      const c = (t: string) => s.devDeck.filter((x) => x === t).length;
+      expect(c('knight')).toBeGreaterThan(dev / 2); expect(c('victoryPoint')).toBeGreaterThanOrEqual(4);
+      expect(c('roadBuilding') + c('yearOfPlenty') + c('monopoly')).toBeGreaterThanOrEqual(4);
     }
   });
   it('buying takes a card from the deck; playing one never puts it back', () => {
     let s = fresh(3); s.step = 'main'; give(s, 'p0', { sheep: 2, wheat: 2, ore: 2 });
     s = act(s, 'p0', { type: 'buyDevCard' });
-    expect(s.devDeck).toHaveLength(24); expect(s.players[0]!.devCards).toHaveLength(1);
+    expect(s.devDeck).toHaveLength(18); expect(s.players[0]!.devCards).toHaveLength(1);
     s.players[0]!.devCards = [{ type: 'knight', boughtTurn: 0 }]; // pretend it is an older knight so it can be played now
     const hex = key(MAIN_NUMBERED(s).find((t) => key(t) !== s.robber)!);
     s = act(s, 'p0', { type: 'playKnight', hex });
-    expect(s.devDeck).toHaveLength(24); // unchanged by playing
+    expect(s.devDeck).toHaveLength(18); // unchanged by playing
     expect(s.players[0]!.devCards).toHaveLength(0); // gone from the hand…
     expect(s.devPlayed).toEqual(['knight']);
-    expect(getView(s, 'p1').devDeckCount).toBe(24);
+    expect(getView(s, 'p1').devDeckCount).toBe(18);
     checkConservation(s);
   });
 });
@@ -500,3 +505,34 @@ describe('house rules', () => {
     const open = getView(rules({}), 'p0'); expect(open.bankCounts.wood).toBe(19);
   });
 });
+
+describe('the start of the game: only trees are visible', () => {
+  it('at every table size, before and after the opening placement, no tile other than a tree (and the desert island) is visible', () => {
+    for (const n of [2, 3, 4, 5, 6, 7, 8]) for (let seed = 1; seed <= 12; seed++) {
+      let s = createGame({ id: 'x', players: ids(n), mapSeed: seed, shufflePlayers: false });
+      const visible = () => getView(s, 'p0').tiles.filter((t) => t.terrain !== 'forest' && t.terrain !== 'desert');
+      expect(visible()).toHaveLength(0);
+      const r = mulberry32(seed);
+      while (s.step !== 'roll') { const o = applyAction(s, s.current, chooseBotAction(s, s.current, r)!); if (!o.ok) throw new Error(o.error); s = o.state; }
+      expect(s.revealed, `${n} players, seed ${seed}: the opening roads lifted a cloud`).toHaveLength(0);
+      expect(visible()).toHaveLength(0);
+      expect(getView(s, 'p0').fog.length).toBe(s.map.islands.filter((i) => i.hidden).length); // every cloud still in place
+    }
+  });
+  it('an opening road cannot lead into a cloud, but a normal road can (that is how you explore)', () => {
+    let s = newGame(3, 5);
+    const spot = legalSettlementVertices(s, 'p0').find((v) => legalRoadEdgesAfter(s, 'p0', v).length > 0)!;
+    s = act(s, 'p0', { type: 'setupSettlement', vertex: spot });
+    const b = getBoard(s.map), touchesCloud = (e: string) => edgeEnds(e).some((v) => b.vertices.get(v)!.hexes.some((h) => b.tiles.get(h)!.island !== 'main'));
+    const opening = legalRoadEdges(s, 'p0');
+    expect(opening.length).toBeGreaterThan(0);
+    expect(opening.every((e) => !touchesCloud(e))).toBe(true);
+    // in the main game the same corner's roads may touch clouds
+    const main = fresh(3, 5); main.step = 'main'; main.players[0]!.settlements.push(hexCorners(hexKey(1, -3))[2]!);
+    expect(legalRoadEdges(main, 'p0').some(touchesCloud)).toBe(true);
+  });
+});
+function legalRoadEdgesAfter(s: GameState, pid: string, vertex: string) {
+  const r = applyAction(s, pid, { type: 'setupSettlement', vertex });
+  return r.ok ? legalRoadEdges(r.state, pid) : [];
+}

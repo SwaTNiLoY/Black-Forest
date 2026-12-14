@@ -38,12 +38,18 @@ describe('Black Forest map (exact layout)', () => {
       for (const i of m.islands.filter((x) => x.hidden)) expect(i.fogHexes).toHaveLength(1);
     }
   });
-  it('hides a seeded mix of land and sea, never a 7, never touching red numbers', () => {
-    for (const seed of [1, 2, 3, 77, 4242]) {
-      const m = generateMap(4, seed);
-      const hidden = m.tiles.filter((t) => t.island !== 'main');
-      expect(hidden.some((t) => t.terrain === 'sea')).toBe(true);
-      expect(new Set(hidden.map((t) => t.terrain)).has('hills')).toBe(true); // brick exists somewhere in the fog
+  it('the fog hides mostly land, split evenly between brick, sheep, wheat and ore, with only a few sea hexes on the edge', () => {
+    for (const n of [2, 4, 6, 8]) for (const seed of [1, 2, 3, 77, 4242]) {
+      const m = generateMap(n, seed), hidden = m.tiles.filter((t) => t.island !== 'main');
+      const sea = hidden.filter((t) => t.terrain === 'sea'), land = hidden.filter((t) => t.terrain !== 'sea');
+      const count = (terr: string) => land.filter((t) => t.terrain === terr).length;
+      const counts = [count('hills'), count('pasture'), count('fields'), count('mountains')];
+      expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1); // balanced
+      expect(count('forest')).toBe(0); // the forest ring already has plenty of wood
+      expect(sea.length / hidden.length).toBeLessThanOrEqual(0.1); // few empty clouds
+      expect(sea.length).toBeGreaterThan(0);
+      const radius = fogRadiusFor(n);
+      for (const t of sea) expect(Math.max(Math.abs(t.q), Math.abs(t.r), Math.abs(t.q + t.r))).toBe(radius); // sea only on the outer edge
       for (const t of hidden) expect(t.number === null).toBe(t.terrain === 'sea');
       expect(hidden.every((t) => t.number !== 7)).toBe(true);
       const at = new Map<string, Tile>(m.tiles.map((t) => [hexKey(t.q, t.r), t]));

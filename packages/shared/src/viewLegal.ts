@@ -67,7 +67,10 @@ export function viewLegalRoads(view: GameView, pid = view.you): string[] {
     // the settlement just placed is the one of mine with no road yet
     const last = [...me.settlements, ...me.cities].find((v) => !(g.vEdges.get(v) ?? []).some((e) => mine.has(e)));
     for (const e of g.usable) if (!taken.has(e) && last && edgeEnds(e).includes(last)) out.push(e);
-    return out;
+    // opening roads must not lift any cloud, unless there is no other choice
+    const fogVerts = new Set(view.fog.flatMap((f) => f.hexes.flatMap((h) => hexCorners(h))));
+    const calm = out.filter((e) => !edgeEnds(e).some((v) => fogVerts.has(v)));
+    return calm.length ? calm : out;
   }
   for (const e of g.usable) {
     if (taken.has(e)) continue;

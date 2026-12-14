@@ -20,10 +20,19 @@ export const LIMITS = { roads: 15, settlements: 5, cities: 4 } as const;
 
 // ------------------------------------------------------------------ setup
 
-/** The bank is the same size at every table: 19 of each resource and the standard 25 development cards. */
-export function supplyFor(_playerCount: number): GameConfig['supply'] {
-  return { resource: 19, knight: 14, roadBuilding: 2, yearOfPlenty: 2, monopoly: 2, victoryPoint: 5 };
+/**
+ * Bank sizes by table size (the bank grows with the table so big games do not run dry):
+ *   2–4 players:  19 of each resource, 19 development cards
+ *   5–6 players:  24 of each resource, 26 development cards
+ *   7–8 players:  30 of each resource, 34 development cards
+ * Development cards keep roughly the classic mix (mostly Knights, a few Victory Point and progress cards).
+ */
+export function supplyFor(playerCount: number): GameConfig['supply'] {
+  if (playerCount <= 4) return { resource: 19, knight: 11, roadBuilding: 2, yearOfPlenty: 1, monopoly: 1, victoryPoint: 4 }; // 19 cards
+  if (playerCount <= 6) return { resource: 24, knight: 15, roadBuilding: 2, yearOfPlenty: 2, monopoly: 2, victoryPoint: 5 }; // 26 cards
+  return { resource: 30, knight: 20, roadBuilding: 3, yearOfPlenty: 3, monopoly: 2, victoryPoint: 6 }; // 34 cards
 }
+export const devDeckSize = (s: GameConfig['supply']) => s.knight + s.roadBuilding + s.yearOfPlenty + s.monopoly + s.victoryPoint;
 
 export interface NewGameOptions {
   id: string;
@@ -131,16 +140,18 @@ export function legalSettlementVertices(s: GameState, pid: string): string[] {
   return strict.length === 0 && s.step === 'setupSettlement' ? settlementSpots(s, pid, false) : strict;
 }
 
+const touchesFog = (s: GameState, b: ReturnType<typeof getBoard>, ...verts: string[]) => verts.some((v) => b.vertices.get(v)!.hexes.some((h) => !isIslandRevealed(s, b.tiles.get(h)!.island)));
+
 export function legalRoadEdges(s: GameState, pid: string): string[] {
   const p = getPlayer(s, pid), b = getBoard(s.map), occ = occupancy(s);
   if (p.roads.length >= LIMITS.roads) return [];
   const setup = s.step === 'setupRoad';
   const taken = allRoads(s), mine = new Set(p.roads);
-  const out: string[] = [];
+  const out: string[] = [], calm: string[] = [];
   for (const [e, info] of b.edges) {
     if (taken.has(e)) continue;
     if (!b.bridge.has(e) && !info.hexes.some((h) => isBuildable(s, b.tiles.get(h)))) continue;
-    if (setup) { if (info.a === s.setup.lastSettlement || info.b === s.setup.lastSettlement) out.push(e); continue; }
+    if (setup) { if (info.a === s.setup.lastSettlement || info.b === s.setup.lastSettlement) { out.push(e); if (!touchesFog(s, b, info.a, info.b)) calm.push(e); } continue; }
     const ok = [info.a, info.b].some((v) => {
       const o = occ.get(v);
       if (o) return o.pid === pid;
@@ -148,6 +159,8 @@ export function legalRoadEdges(s: GameState, pid: string): string[] {
     });
     if (ok) out.push(e);
   }
+  // Opening placement: roads must not lift any cloud (exploring starts with the real game) — unless no other road exists
+  if (setup) return calm.length ? calm : out;
   return out;
 }
 

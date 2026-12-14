@@ -185,6 +185,14 @@ describe('Lobby', () => {
     fireEvent.click(screen.getByText("I'm ready")); expect(ready).toHaveBeenCalledWith(true);
     void start;
   });
+  it('shows how big the bank will be for the current number of players', () => {
+    const l = lobby(true);
+    const a = render(<Lobby lobby={l} />);
+    expect(a.container.querySelector('[data-bank-info]')!.textContent).toBe('Bank for 2 players: 19 of each resource · 19 development cards');
+    a.unmount();
+    const six = { ...l, members: Array.from({ length: 6 }, (_, i) => ({ ...l.members[0]!, id: `m${i}`, name: `M${i}`, isHost: i === 0 })) };
+    expect(render(<Lobby lobby={six} />).container.querySelector('[data-bank-info]')!.textContent).toBe('Bank for 6 players: 24 of each resource · 26 development cards');
+  });
   it('the host can switch on house rules; guests see them but cannot change them', () => {
     const settings = vi.spyOn(store, 'setSettings').mockResolvedValue({ ok: true });
     const a = render(<Lobby lobby={lobby(true)} />);
@@ -265,8 +273,8 @@ describe('Colonist-style HUD', () => {
     cleanup();
     const open = render(<GameScreen env={envOf(toMain(game(3, 4)), 'p0')} hostId="p0" />);
     const shown = [...open.container.querySelectorAll('.pn.bank .cf-count')].map((n) => Number(n.textContent));
-    expect(shown.slice(0, 5).every((n) => n > 0 && n <= 19)).toBe(true); // never above 19, however many players
-    expect(shown[5]).toBe(25);
+    expect(shown.slice(0, 5).every((n) => n > 0 && n <= 19)).toBe(true); // a 3-player bank never holds more than 19
+    expect(shown[5]).toBe(19); // 3 players: 19 development cards
   });
   it('chat sends trimmed messages through the store', () => {
     const send = vi.spyOn(store, 'sendChat').mockResolvedValue({ ok: true });

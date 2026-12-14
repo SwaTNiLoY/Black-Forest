@@ -10,6 +10,7 @@ let s: GameState = createGame({ id: 'r', players: Array.from({ length: +n }, (_,
 const rnd = mulberry32(3);
 for (let i = 0; i < 400 && s.step !== 'roll' && process.argv[6] !== 'start'; i++) { const a = chooseBotAction(s, s.current, rnd)!; const r = applyAction(s, s.current, a); if (!r.ok) throw new Error(r.error); s = r.state; }
 if (reveal === '1') { s = { ...s, revealed: s.map.islands.filter((i) => i.hidden).slice(0, 7).map((i) => i.id) }; }
+if (reveal === 'all') { s = { ...s, revealed: s.map.islands.filter((i) => i.hidden).map((i) => i.id) }; }
 const view = getView(s, 'p0');
 const colors = Object.fromEntries(view.players.map((p) => [p.id, COLOR_HEX[p.color]]));
 const css = `.hl-pulse{fill:rgba(255,236,150,.95);stroke:#fff;stroke-width:2.5}`;

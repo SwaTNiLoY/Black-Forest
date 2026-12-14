@@ -206,14 +206,17 @@ describe('house rules', () => {
     expect(g.view.players.find((p) => p.id === botId)!.resourceCount).toBe(-1);
     expect(ctx.server.rooms.get(a.session!.code)!.game!.bank.wood).toBe(19);
   });
-  it('plain rooms keep the standard rules and a 19-card bank, whatever the table size', async () => {
-    ctx = await boot();
-    const a = ctx.client(); await a.create('Host', { maxPlayers: 6 });
-    for (let i = 0; i < 5; i++) await a.call('room:addBot');
-    await a.call('room:start');
-    const g = await a.until(() => a.game);
-    expect(g.view.config).toMatchObject({ discardLimit: 7, hideBank: false, playerTrading: true });
-    expect(g.view.bankCounts).toEqual({ wood: 19, brick: 19, sheep: 19, wheat: 19, ore: 19 });
-    expect(g.view.devDeckCount).toBe(25);
-  });
+  it('plain rooms keep the standard rules, and the bank is sized for the table', async () => {
+    for (const [bots, res, dev] of [[3, 19, 19], [5, 24, 26], [7, 30, 34]] as const) {
+      ctx = await boot();
+      const a = ctx.client(); await a.create('Host', { maxPlayers: bots + 1 });
+      for (let i = 0; i < bots; i++) await a.call('room:addBot');
+      await a.call('room:start');
+      const g = await a.until(() => a.game);
+      expect(g.view.config).toMatchObject({ discardLimit: 7, hideBank: false, playerTrading: true });
+      expect(g.view.bankCounts).toEqual({ wood: res, brick: res, sheep: res, wheat: res, ore: res });
+      expect(g.view.devDeckCount).toBe(dev);
+      await ctx.stop();
+    }
+  }, 20000);
 });

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { LobbyView, RoomSettings } from '@bf/shared';
+import { devDeckSize, supplyFor } from '@bf/shared';
 import { store } from '../store';
 import { COLOR_HEX } from '../ui/format';
 
@@ -60,6 +61,7 @@ export function Lobby({ lobby }: { lobby: LobbyView }) {
             <label className="check"><input type="checkbox" disabled={!host} checked={s.shuffleOrder} onChange={(e) => set({ shuffleOrder: e.target.checked })} />Randomize turn order</label>
             <label className="check"><input type="checkbox" disabled={!host} checked={s.isPublic} onChange={(e) => set({ isPublic: e.target.checked })} />Public room (listed on the home page)</label>
           </div>
+          <p className="muted small bank-info" data-bank-info>Bank for {Math.max(2, lobby.members.length)} players: {supplyFor(Math.max(2, lobby.members.length)).resource} of each resource · {devDeckSize(supplyFor(Math.max(2, lobby.members.length)))} development cards</p>
           <h3 className="rules-title">House rules</h3>
           <div className="settings house">
             <label className="check" title="Players cannot see how many cards the bank has left"><input type="checkbox" disabled={!host} checked={s.hideBank} onChange={(e) => set({ hideBank: e.target.checked })} />Hide the bank’s cards</label>

@@ -32,14 +32,13 @@ export const startRadiusFor = (playerCount: number) => (playerCount >= 7 ? 4 : 3
 export const fogRadiusFor = (playerCount: number) => (playerCount <= 4 ? 4 : playerCount <= 6 ? 5 : 6);
 
 const BASE_TOKENS = [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12];
-/** what lies in the fog: brick/wheat/ore are scarce on the visible ring, so the fog is rich in them */
-const HIDDEN_WEIGHTS: Array<[Resource, number]> = [['brick', 5], ['wheat', 4], ['ore', 4], ['sheep', 4], ['wood', 2]];
+/**
+ * What lies in the fog: almost all land, split evenly between the four resources the forest ring lacks
+ * (brick, sheep, wheat, ore), plus a few empty sea hexes on the outer edge only.
+ */
+const HIDDEN_RESOURCES: Resource[] = ['brick', 'sheep', 'wheat', 'ore'];
+const SEA_SHARE = 0.08;
 
-function weighted<T>(items: Array<[T, number]>, rnd: Rand): T {
-  let roll = rnd() * items.reduce((a, [, w]) => a + w, 0);
-  for (const [v, w] of items) { roll -= w; if (roll <= 0) return v; }
-  return items[0]![0];
-}
 function tokenBag(k: number, rnd: Rand): number[] {
   const out: number[] = [];
   while (out.length + BASE_TOKENS.length <= k) out.push(...BASE_TOKENS);
@@ -54,15 +53,23 @@ export function hexesWithin(radius: number): HexKey[] {
 }
 const dist0 = (k: HexKey) => { const [q, r] = k.split(',').map(Number) as [number, number]; return Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r)); };
 
-/** Give number tokens to `group` (never a 7); no two red numbers (6/8) side by side, also against `byKey`. */
+/**
+ * Give number tokens to `group` (never a 7). The red numbers (6/8) are placed first, each on a tile that has no red
+ * neighbour (also checked against `byKey`, i.e. the already-numbered ring); the other tokens fill the rest.
+ */
 function assignTokens(group: Tile[], byKey: Map<HexKey, Tile>, rnd: Rand) {
-  const land = group.filter((t) => t.terrain !== 'sea' && t.terrain !== 'desert');
+  const land = shuffle(group.filter((t) => t.terrain !== 'sea' && t.terrain !== 'desert'), rnd);
+  const bag = tokenBag(land.length, rnd);
+  const reds = shuffle(bag.filter((n) => n === 6 || n === 8), rnd), rest = shuffle(bag.filter((n) => n !== 6 && n !== 8), rnd);
   const red = (x?: Tile) => !!x && (x.number === 6 || x.number === 8);
-  for (let attempt = 0; attempt < 600; attempt++) {
-    const bag = shuffle(tokenBag(land.length, rnd), rnd);
-    land.forEach((t, i) => (t.number = bag[i]!));
-    if (!land.some((t) => red(t) && hexNeighbors(hexKey(t.q, t.r)).some((n) => red(byKey.get(n))))) return;
+  land.forEach((t) => (t.number = null));
+  const free = new Set(land);
+  for (const n of reds) {
+    const spot = land.find((t) => free.has(t) && !hexNeighbors(hexKey(t.q, t.r)).some((k) => red(byKey.get(k)))) ?? land.find((t) => free.has(t));
+    if (!spot) break;
+    spot.number = n; free.delete(spot);
   }
+  for (const t of land) if (free.has(t)) t.number = rest.pop() ?? 5;
 }
 
 /** Deterministic for a given (playerCount, seed); the starting board is the same for every seed. */
@@ -84,10 +91,14 @@ export function generateMap(playerCount: number, seed: number): MapData {
   tiles.push(...extra);
 
   const hidden = hexesWithin(radius).filter((k) => !known.has(k));
+  const outer = hidden.filter((k) => dist0(k) === radius);
+  const seaKeys = new Set(shuffle(outer.slice(), rnd).slice(0, Math.min(outer.length, Math.round(hidden.length * SEA_SHARE))));
+  const landCount = hidden.length - seaKeys.size;
+  // a bag that cycles through the four resources, so the counts never differ by more than one
+  const bag = shuffle(Array.from({ length: landCount }, (_, i) => HIDDEN_RESOURCES[i % HIDDEN_RESOURCES.length]!), rnd);
   const hiddenTiles: Tile[] = hidden.map((k) => {
     const [q, r] = k.split(',').map(Number) as [number, number];
-    const sea = rnd() < (dist0(k) === radius ? 0.34 : 0.16);
-    return { q, r, terrain: sea ? 'sea' : RESOURCE_TERRAIN[weighted(HIDDEN_WEIGHTS, rnd)], number: null, island: '' };
+    return { q, r, terrain: seaKeys.has(k) ? 'sea' : RESOURCE_TERRAIN[bag.pop()!], number: null, island: '' };
   });
   hiddenTiles.forEach((t) => byKey.set(hexKey(t.q, t.r), t));
   assignTokens(hiddenTiles, byKey, rnd);

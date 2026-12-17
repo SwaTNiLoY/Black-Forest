@@ -4,7 +4,7 @@
  * sounds one after another instead of on top of each other. Same-sound repeats within a short window are dropped,
  * so a burst of events never turns into a smeared "echo".
  */
-export type Sfx = 'dice' | 'build' | 'gain' | 'turn' | 'error' | 'robber' | 'reveal' | 'trade' | 'win' | 'click';
+export type Sfx = 'dice' | 'build' | 'gain' | 'turn' | 'error' | 'robber' | 'reveal' | 'trade' | 'win' | 'click' | 'road' | 'army';
 type Note = [freq: number, at: number, dur: number, vol?: number, type?: OscillatorType];
 interface Def { notes: Note[]; len: number; gap: number; prio: number }
 
@@ -19,6 +19,10 @@ const SFX: Record<Sfx, Def> = {
   trade: { notes: [[440, 0, 0.1, 0.35], [587, 0.09, 0.16, 0.35]], len: 0.26, gap: 450, prio: 1 },
   win: { notes: [[523, 0, 0.22, 0.4], [659, 0.18, 0.22, 0.4], [784, 0.36, 0.22, 0.4], [1047, 0.54, 0.55, 0.4]], len: 1.15, gap: 3000, prio: 3 },
   click: { notes: [[520, 0, 0.05, 0.2]], len: 0.07, gap: 120, prio: 0 },
+  // someone just took the Longest Road: a bright, rising major triad
+  road: { notes: [[392, 0, 0.16, 0.34], [494, 0.14, 0.16, 0.34], [587, 0.28, 0.16, 0.34], [784, 0.42, 0.46, 0.32]], len: 0.95, gap: 2000, prio: 3 },
+  // someone just took the Largest Army: a lower, steadier call with a rising fourth
+  army: { notes: [[220, 0, 0.2, 0.4, 'triangle'], [220, 0.22, 0.14, 0.34, 'triangle'], [294, 0.4, 0.22, 0.38, 'triangle'], [440, 0.64, 0.5, 0.38, 'triangle']], len: 1.2, gap: 2000, prio: 3 },
 };
 
 const VOL_KEY = 'bf.volume';

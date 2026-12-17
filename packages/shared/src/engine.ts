@@ -22,15 +22,14 @@ export const LIMITS = { roads: 15, settlements: 5, cities: 4 } as const;
 
 /**
  * Bank sizes by table size (the bank grows with the table so big games do not run dry):
- *   2–4 players:  19 of each resource, 19 development cards
- *   5–6 players:  24 of each resource, 26 development cards
- *   7–8 players:  30 of each resource, 34 development cards
- * Development cards keep roughly the classic mix (mostly Knights, a few Victory Point and progress cards).
+ *   2–4 players:  19 of each resource; 25 development cards = 14 Knight, 5 Victory Point, 2 Road Building, 2 Year of Plenty, 2 Monopoly
+ *   5–6 players:  24 of each resource; 34 development cards = 20 Knight, 5 Victory Point, 3 + 3 + 3 progress cards
+ *   7–8 players:  30 of each resource; 43 development cards = 25 Knight, 6 Victory Point, 4 + 4 + 4 progress cards
  */
 export function supplyFor(playerCount: number): GameConfig['supply'] {
-  if (playerCount <= 4) return { resource: 19, knight: 11, roadBuilding: 2, yearOfPlenty: 1, monopoly: 1, victoryPoint: 4 }; // 19 cards
-  if (playerCount <= 6) return { resource: 24, knight: 15, roadBuilding: 2, yearOfPlenty: 2, monopoly: 2, victoryPoint: 5 }; // 26 cards
-  return { resource: 30, knight: 20, roadBuilding: 3, yearOfPlenty: 3, monopoly: 2, victoryPoint: 6 }; // 34 cards
+  if (playerCount <= 4) return { resource: 19, knight: 14, roadBuilding: 2, yearOfPlenty: 2, monopoly: 2, victoryPoint: 5 }; // 25 cards
+  if (playerCount <= 6) return { resource: 24, knight: 20, roadBuilding: 3, yearOfPlenty: 3, monopoly: 3, victoryPoint: 5 }; // 34 cards
+  return { resource: 30, knight: 25, roadBuilding: 4, yearOfPlenty: 4, monopoly: 4, victoryPoint: 6 }; // 43 cards
 }
 export const devDeckSize = (s: GameConfig['supply']) => s.knight + s.roadBuilding + s.yearOfPlenty + s.monopoly + s.victoryPoint;
 

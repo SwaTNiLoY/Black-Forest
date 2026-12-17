@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act as rtlAct, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import {
   applyAction, chooseBotAction, createGame, getView, hexCorners, hexEdgeKey, hexKey, mulberry32, viewLegalRoads, viewLegalSettlements,
   type GameEnvelope, type GameEvent, type GameState, type LobbyView,
@@ -12,7 +12,7 @@ import { Lobby } from '../src/screens/Lobby';
 import { store } from '../src/store';
 import { COLOR_HEX, describe as describeEvent } from '../src/ui/format';
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); store.setFastBuild(true); });
 
 const players = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `Player${i}` }));
 const game = (n = 3, seed = 4): GameState => createGame({ id: 'ui', players: players(n), mapSeed: seed, shufflePlayers: false });
@@ -86,13 +86,23 @@ describe('Board', () => {
 });
 
 describe('GameScreen', () => {
-  it('walks through setup: pick a glowing spot, preview, confirm sends the action', async () => {
+  it('fast build (default): clicking a glowing opening spot places it at once, no confirm button', () => {
     const act = vi.spyOn(store, 'act').mockResolvedValue(true);
     const s = game(3, 4);
     const { container } = render(<GameScreen env={envOf(s, 'p0')} hostId="p0" />);
     expect(screen.getByText('Place Settlement')).toBeTruthy();
     const spot = container.querySelectorAll('[data-pick="vertex"]')[5]!;
     fireEvent.click(spot);
+    expect(act).toHaveBeenCalledWith({ type: 'setupSettlement', vertex: spot.getAttribute('data-id') });
+    expect(screen.queryByText('Confirm')).toBeNull();
+  });
+  it('with fast build off, you pick a spot, see a preview and confirm', () => {
+    store.setFastBuild(false);
+    const act = vi.spyOn(store, 'act').mockResolvedValue(true);
+    const { container } = render(<GameScreen env={envOf(game(3, 4), 'p0')} hostId="p0" />);
+    const spot = container.querySelectorAll('[data-pick="vertex"]')[5]!;
+    fireEvent.click(spot);
+    expect(act).not.toHaveBeenCalled();
     expect(screen.getByText(/Build settlement here/)).toBeTruthy();
     fireEvent.click(screen.getByText('Confirm'));
     expect(act).toHaveBeenCalledWith({ type: 'setupSettlement', vertex: spot.getAttribute('data-id') });
@@ -105,22 +115,33 @@ describe('GameScreen', () => {
     expect(container.querySelectorAll('[data-pick]').length).toBe(0);
   });
 
-  it('offers the roll button, then build/trade/end-turn controls with costs and disables unaffordable builds', () => {
+  it('shows only what you can afford on the board and builds it with one click (roads, settlements, city upgrades)', async () => {
     const act = vi.spyOn(store, 'act').mockResolvedValue(true);
-    let s = toMain(game(3, 4));
+    const s = toMain(game(3, 4));
     const { container, rerender } = render(<GameScreen env={envOf(s)} hostId="p0" />);
     fireEvent.click(container.querySelector('[data-action="roll"]')!);
     expect(act).toHaveBeenCalledWith({ type: 'roll' });
-    s = { ...s, step: 'main', dice: [3, 4], players: s.players.map((p) => (p.id === s.current ? { ...p, resources: { wood: 1, brick: 1, sheep: 0, wheat: 0, ore: 0 } } : p)) };
-    rerender(<GameScreen env={envOf(s)} hostId="p0" />);
-    expect((container.querySelector('[data-build="road"]') as HTMLButtonElement).disabled).toBe(false);
-    expect((container.querySelector('[data-build="settlement"]') as HTMLButtonElement).disabled).toBe(true);
-    expect((container.querySelector('[data-build="city"]') as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(container.querySelector('[data-build="road"]')!);
+    const hand = (h: object) => ({ ...s, step: 'main' as const, dice: [3, 4] as [number, number], players: s.players.map((p) => (p.id === s.current ? { ...p, resources: { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0, ...h } } : p)) });
+    rerender(<GameScreen env={envOf(hand({}))} hostId="p0" />); // nothing affordable: nothing glows
+    expect(container.querySelectorAll('[data-pick]').length).toBe(0);
+    expect((container.querySelector('[data-build="road"]') as HTMLButtonElement).disabled).toBe(true);
+    rerender(<GameScreen env={envOf(hand({ wood: 1, brick: 1 }))} hostId="p0" />); // wood + brick: road spots only
     const edges = container.querySelectorAll('[data-pick="edge"]');
-    expect(edges.length).toBe(viewLegalRoads(getView(s, s.current)).length);
-    fireEvent.click(edges[0]!); fireEvent.click(screen.getByText('Confirm'));
+    expect(edges.length).toBe(viewLegalRoads(getView(hand({ wood: 1, brick: 1 }), s.current)).length);
+    expect(container.querySelectorAll('[data-pick="vertex"]').length).toBe(0);
+    fireEvent.click(edges[0]!);
     expect(act).toHaveBeenLastCalledWith({ type: 'buildRoad', edge: edges[0]!.getAttribute('data-id') });
+    expect(screen.queryByText('Confirm')).toBeNull();
+    await rtlAct(async () => { await Promise.resolve(); }); // let the first build finish (a double click is ignored)
+    rerender(<GameScreen env={envOf(hand({ wheat: 2, ore: 3 }))} hostId="p0" />); // a city: your settlements show upgrade spots
+    const city = container.querySelectorAll('[data-city]');
+    expect(city.length).toBe(s.players.find((p) => p.id === s.current)!.settlements.length);
+    fireEvent.click(city[0]!);
+    expect(act).toHaveBeenLastCalledWith({ type: 'buildCity', vertex: city[0]!.getAttribute('data-id') });
+    rerender(<GameScreen env={envOf(hand({ wood: 1, brick: 1, wheat: 2, ore: 3 }))} hostId="p0" />);
+    expect(container.querySelectorAll('[data-pick="edge"]').length).toBeGreaterThan(0); expect(container.querySelectorAll('[data-city]').length).toBeGreaterThan(0); // roads and city upgrades at once
+    fireEvent.click(container.querySelector('[data-build="road"]')!); // a build button still narrows the board to that kind
+    expect(container.querySelectorAll('[data-city]').length).toBe(0);
     fireEvent.click(container.querySelector('[data-action="end"]')!);
     expect(act).toHaveBeenLastCalledWith({ type: 'endTurn' });
   });
@@ -188,10 +209,10 @@ describe('Lobby', () => {
   it('shows how big the bank will be for the current number of players', () => {
     const l = lobby(true);
     const a = render(<Lobby lobby={l} />);
-    expect(a.container.querySelector('[data-bank-info]')!.textContent).toBe('Bank for 2 players: 19 of each resource · 19 development cards');
+    expect(a.container.querySelector('[data-bank-info]')!.textContent).toBe('Bank for 2 players: 19 of each resource · 25 development cards');
     a.unmount();
     const six = { ...l, members: Array.from({ length: 6 }, (_, i) => ({ ...l.members[0]!, id: `m${i}`, name: `M${i}`, isHost: i === 0 })) };
-    expect(render(<Lobby lobby={six} />).container.querySelector('[data-bank-info]')!.textContent).toBe('Bank for 6 players: 24 of each resource · 26 development cards');
+    expect(render(<Lobby lobby={six} />).container.querySelector('[data-bank-info]')!.textContent).toBe('Bank for 6 players: 24 of each resource · 34 development cards');
   });
   it('the host can switch on house rules; guests see them but cannot change them', () => {
     const settings = vi.spyOn(store, 'setSettings').mockResolvedValue({ ok: true });
@@ -274,7 +295,7 @@ describe('Colonist-style HUD', () => {
     const open = render(<GameScreen env={envOf(toMain(game(3, 4)), 'p0')} hostId="p0" />);
     const shown = [...open.container.querySelectorAll('.pn.bank .cf-count')].map((n) => Number(n.textContent));
     expect(shown.slice(0, 5).every((n) => n > 0 && n <= 19)).toBe(true); // a 3-player bank never holds more than 19
-    expect(shown[5]).toBe(19); // 3 players: 19 development cards
+    expect(shown[5]).toBe(25); // 3 players: the standard 25 development cards
   });
   it('chat sends trimmed messages through the store', () => {
     const send = vi.spyOn(store, 'sendChat').mockResolvedValue({ ok: true });

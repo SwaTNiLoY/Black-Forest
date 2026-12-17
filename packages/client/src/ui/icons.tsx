@@ -1,6 +1,6 @@
 import type { Resource } from '@bf/shared';
 import type { ReactNode } from 'react';
-import { shade } from '../board/art';
+import { House, RoadBar, shade } from '../board/art';
 import { CARD_IMG, ICON_IMG } from './cardArt';
 /** Resource emblem (round crop of the supplied card art). */
 export function ResourceIcon({ r, size = 20 }: { r: Resource; size?: number }) {
@@ -76,12 +76,12 @@ export const BankIcon = () => (
 /* action-bar icons (coloured with the player's colour) */
 export const TradeIcon = () => (<svg viewBox="0 0 64 64" width="70%" aria-hidden><rect x="10" y="8" width="22" height="30" rx="3" fill="#f2c14e" stroke="#9a6f10" strokeWidth="2" /><rect x="30" y="26" width="22" height="30" rx="3" fill="#c9694f" stroke="#7b3524" strokeWidth="2" /><path d="M40 14c8 0 14 4 13 11M53 25l-5-4M53 25l-3 6" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /><path d="M24 50c-8 0-14-4-13-11M11 39l5 4M11 39l3-6" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /></svg>);
 export const BuyDevIcon = () => (<svg viewBox="0 0 64 64" width="64%" aria-hidden><rect x="12" y="6" width="40" height="52" rx="5" fill="#8263b4" stroke="#3d2a73" strokeWidth="2.4" /><circle cx="32" cy="30" r="14" fill="#7fd0f2" stroke="#fff" strokeWidth="2.5" /><path d="M18 38q14-16 28 0v-8H18z" fill="#7bc65a" opacity=".9" /><path d="M26 40L38 21" stroke="#7a4a1f" strokeWidth="3.4" strokeLinecap="round" /><path d="M35 20l7 4-3 4z" fill="#9aa0a6" stroke="#555" strokeWidth="1" /></svg>);
-export const BuildIcon = ({ kind, color }: { kind: 'road' | 'settlement' | 'city'; color: string }) => {
-  const dark = shade(color, -0.45);
-  return kind === 'road' ? (<svg viewBox="0 0 64 64" width="42%" aria-hidden><rect x="25" y="6" width="14" height="52" rx="4" fill={color} stroke={dark} strokeWidth="2.6" /><rect x="29" y="9" width="3" height="46" rx="1.5" fill="#fff" opacity=".35" /></svg>)
-    : kind === 'settlement' ? (<svg viewBox="0 0 64 64" width="60%" aria-hidden><path d="M8 54V28L32 8l24 20v26z" fill={color} stroke={dark} strokeWidth="2.6" strokeLinejoin="round" /><path d="M8 28L32 8l24 20h-7L32 15 15 28z" fill="#fff" opacity=".3" /><rect x="26" y="36" width="12" height="18" rx="2" fill={dark} opacity=".6" /></svg>)
-    : (<svg viewBox="0 0 72 64" width="68%" aria-hidden><path d="M6 54V26h18V14L36 4l12 10v8h18v32z" fill={color} stroke={dark} strokeWidth="2.6" strokeLinejoin="round" /><path d="M24 14L36 4l12 10h-5L36 9l-7 5z" fill="#fff" opacity=".3" /><rect x="30" y="36" width="10" height="18" rx="2" fill={dark} opacity=".6" /><rect x="52" y="30" width="7" height="7" fill="#fff" opacity=".6" /></svg>);
-};
+export const BuildIcon = ({ kind, color }: { kind: 'road' | 'settlement' | 'city'; color: string }) =>
+  kind === 'road' ? (
+    <svg viewBox="0 0 40 70" width="40%" aria-hidden><RoadBar x1={20} y1={10} x2={20} y2={60} color={color} /></svg>
+  ) : (
+    <svg viewBox={kind === 'city' ? '-24 -34 48 50' : '-16 -18 32 34'} width={kind === 'city' ? '74%' : '60%'} aria-hidden><House color={color} city={kind === 'city'} /></svg>
+  );
 export const EndTurnIcon = () => (<svg viewBox="0 0 64 64" width="66%" aria-hidden><path d="M8 10l24 22L8 54z" fill="#dcecf7" stroke="#1d3a5a" strokeWidth="4" strokeLinejoin="round" /><path d="M32 10l24 22L32 54z" fill="#dcecf7" stroke="#1d3a5a" strokeWidth="4" strokeLinejoin="round" /></svg>);
 export const CogIcon = () => (<svg viewBox="0 0 32 32" width="26" height="26" aria-hidden><path d="M14 2h4l1 4 3 1.3 3.5-2.2 2.8 2.8-2.2 3.5L27 14l4 1v4l-4 1-1.3 3 2.2 3.5-2.8 2.8-3.5-2.2L19 27l-1 4h-4l-1-4-3-1.3-3.5 2.2-2.8-2.8 2.2-3.5L5 20l-4-1v-4l4-1 1.3-3L4.1 7.5l2.8-2.8 3.5 2.2L13 6z" fill="#fff" transform="scale(.9) translate(1.6 1.6)" /><circle cx="16" cy="16" r="5" fill="#2c639f" /></svg>);
 export const BookIcon = () => (<svg viewBox="0 0 32 32" width="26" height="26" aria-hidden><path d="M2 8q7-3 14 1 7-4 14-1v18q-7-3-14 1-7-4-14-1z" fill="#fff" stroke="#2c639f" strokeWidth="1.2" /><path d="M16 9v18" stroke="#2c639f" strokeWidth="1.6" /></svg>);

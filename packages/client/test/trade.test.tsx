@@ -5,7 +5,7 @@ import { GameScreen } from '../src/game/GameScreen';
 import { TradeOffers, TradePanel } from '../src/game/Trade';
 import { store } from '../src/store';
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); store.setFastBuild(true); });
 const players = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `Player${i}` }));
 function toMain(n = 3, seed = 4): GameState {
   let s = createGame({ id: 't', players: players(n), mapSeed: seed, shufflePlayers: false });
@@ -191,19 +191,24 @@ describe('robber UI', () => {
     click(container.querySelector('[data-victim="p2"]')); expect(ok.disabled).toBe(false); click(ok);
     expect(act).toHaveBeenCalledWith({ type: 'moveRobber', hex, victim: 'p2' });
   });
-  it('with a single victim it names them; with nobody it just confirms the move', () => {
+  it('fast build: with one victim (or nobody) the robber moves at once; with fast build off a confirm panel names the victim', () => {
     const act = vi.spyOn(store, 'act').mockResolvedValue(true);
     const { s, hex } = robberState();
     const one = { ...s, players: s.players.map((p) => (p.id === 'p2' ? { ...p, settlements: [] } : p)) };
     const a = render(<GameScreen env={envOf(one, 'p0')} hostId="p0" />);
     click(a.container.querySelector(`[data-pick="hex"][data-id="${hex}"]`));
-    expect(screen.getByText('Steal 1 random card from Player1')).toBeTruthy();
-    click(a.container.querySelector('[data-robber-ok]')); expect(act).toHaveBeenCalledWith({ type: 'moveRobber', hex, victim: 'p1' });
+    expect(act).toHaveBeenCalledWith({ type: 'moveRobber', hex, victim: 'p1' });
     a.unmount();
     const none = { ...s, players: s.players.map((p) => ({ ...p, settlements: [] as string[] })) };
     const b = render(<GameScreen env={envOf(none, 'p0')} hostId="p0" />);
     click(b.container.querySelector(`[data-pick="hex"][data-id="${hex}"]`));
-    expect(screen.getByText('Nobody to steal from here')).toBeTruthy();
+    expect(act).toHaveBeenLastCalledWith({ type: 'moveRobber', hex, victim: undefined });
+    b.unmount();
+    store.setFastBuild(false);
+    const c = render(<GameScreen env={envOf(one, 'p0')} hostId="p0" />);
+    click(c.container.querySelector(`[data-pick="hex"][data-id="${hex}"]`));
+    expect(screen.getByText('Steal 1 random card from Player1')).toBeTruthy();
+    click(c.container.querySelector('[data-robber-ok]')); expect(act).toHaveBeenLastCalledWith({ type: 'moveRobber', hex, victim: 'p1' });
   });
   it('other players just see who is moving the robber', () => {
     const { s } = robberState();

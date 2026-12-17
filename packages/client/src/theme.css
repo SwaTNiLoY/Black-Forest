@@ -209,3 +209,22 @@ input, select { background: #fffdf7; border: 2px solid var(--line); border-radiu
 .hand .tp-card:disabled { cursor: default; opacity: .55; } .hand .tp-card { position: relative; } .hand .sel { position: absolute; top: 2px; left: 2px; z-index: 2; background: #000a; color: #fff; border-radius: 6px; padding: 0 .3em; font-weight: 900; font-size: .75em; } .res-pick .tp-card { justify-self: center; }
 
 .rules-title { margin: 1rem 0 .4rem; padding-top: .7rem; border-top: 2px solid var(--line); } .settings.house { gap: .45rem; } .settings.house label.check { font-weight: 700; }
+
+/* fast build: spots show a ghost piece on hover */
+.spot-ghost { opacity: 0; transition: opacity .12s; pointer-events: none; } .hl-vertex:hover .spot-ghost { opacity: 1; } .hl-vertex:hover .hl-pulse { opacity: .3; }
+.hl-pulse.city { fill: rgba(120, 220, 255, .85); stroke: #fff; }
+
+.check-row { display: flex; align-items: center; gap: .7em; margin: .8em 0; font-weight: 700; cursor: pointer; } .check-row input { width: 1.2em; height: 1.2em; accent-color: #3fa6d6; }
+.home-card.resume { border: 3px solid #ffd45a; } .toast.info { border-color: #f0c93a; background: linear-gradient(#fffbe9, #fff1c2); color: #5b4300; font-weight: 800; }
+
+/* ================================================================ slim player list (all 8 players fit) */
+.cg { --rw: clamp(250px, 23vw, 350px); }
+.pn { background: linear-gradient(rgba(250, 247, 240, .96), rgba(229, 222, 206, .96)); }
+.pn.log { flex: 1 1 4em; min-height: 4em; font-size: 1.05em; } .pn.bank { padding: .3em .55em; } .cardface.stack { width: 2.3em; height: 3.2em; } .pn.bank .cf-count { font-size: .62em; }
+.cg-players { max-height: none; overflow: visible; gap: .22em; }
+.pc { grid-template-columns: auto minmax(0, 1fr) repeat(4, auto); grid-template-areas: 'av name q d a r'; gap: 0 .5em; padding: .25em .6em .3em; justify-items: center; align-items: center; border-radius: .7em 0 0 .7em; }
+.pc-name { justify-self: start; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .98em; text-align: left; } .pc.me .pc-name { font-size: 1.2em; }
+.pc-av { padding-bottom: .65em; } .ribbon { font-size: .68em; min-width: 1.9em; padding: 0 .35em; border-width: 1.5px; }
+.pc-stat { font-size: .92em; gap: .05em; } .pc-stat .cardface.sm, .pc.me .pc-stat .cardface { width: 1.9em; height: 2.6em; } .pc-stat .cf-count { font-size: .6em; }
+.pc.me { border-radius: .7em 0 0 0; padding-bottom: .4em; }
+@media (max-width: 860px) { .cg { --rw: 0px; } .pc { border-radius: .6em; } }

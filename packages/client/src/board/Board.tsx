@@ -1,9 +1,9 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { edgeEnds, hexCenter, hexCorners, hexKey, vertexPoint, type FogView, type GameView, type PlayerState, type Tile } from '@bf/shared';
-import { BoardDefs, Cloud, HexTile, House, NumberToken, Robber, S, Ship } from './art';
+import { BoardDefs, Cloud, HexTile, House, NumberToken, Robber, RoadBar, S, Ship } from './art';
 
 export type PickKind = 'vertex' | 'edge' | 'hex';
-export interface Highlights { vertices?: string[]; edges?: string[]; hexes?: string[] }
+export interface Highlights { vertices?: string[]; /** your settlements that can be upgraded */ cityVertices?: string[]; edges?: string[]; hexes?: string[] }
 export interface Pending { kind: 'settlement' | 'city' | 'road' | 'robber'; id: string }
 export interface BoardProps {
   view: GameView;
@@ -66,8 +66,11 @@ const PortsLayer = memo(function PortsLayer({ ports, tiles }: { ports: GameView[
     let best = { x: m.x, y: m.y + 1 }, bd = Infinity;
     for (const t of tiles) { const c = C(hexKey(t.q, t.r)); const d = (c.x - m.x) ** 2 + (c.y - m.y) ** 2; if (d < bd) { bd = d; best = c; } }
     const dx = m.x - best.x, dy = m.y - best.y, len = Math.hypot(dx, dy) || 1;
-    return { p, a, b, ship: { x: m.x + (dx / len) * S * 0.78, y: m.y + (dy / len) * S * 0.78 } };
+    // with extra ports on a water hex, ships sit closer to their own shore edge so neighbours do not pile up in the middle
+    const off = ports.length > 6 ? 0.3 : 0.78;
+    return { p, a, b, ship: { x: m.x + (dx / len) * S * off, y: m.y + (dy / len) * S * off } };
   }), [ports, tiles]);
+  const crowded = ports.length > 6;
   return (
     <>
       {list.map(({ p, a, b, ship }) => (
@@ -76,7 +79,7 @@ const PortsLayer = memo(function PortsLayer({ ports, tiles }: { ports: GameView[
             <line x1={a.x} y1={a.y} x2={ship.x + (a.x - ship.x) * 0.25} y2={ship.y + (a.y - ship.y) * 0.25} />
             <line x1={b.x} y1={b.y} x2={ship.x + (b.x - ship.x) * 0.25} y2={ship.y + (b.y - ship.y) * 0.25} />
           </g>
-          <g transform={`translate(${ship.x} ${ship.y}) scale(1.05)`} className="ship"><Ship ratio={p.type === 'generic' ? '3:1' : '2:1'} res={p.type === 'generic' ? undefined : p.type} /></g>
+          <g transform={`translate(${ship.x} ${ship.y}) scale(${crowded ? 0.9 : 1.05})`} className="ship"><Ship ratio={p.type === 'generic' ? '3:1' : '2:1'} res={p.type === 'generic' ? undefined : p.type} /></g>
         </g>
       ))}
     </>
@@ -117,15 +120,11 @@ const PiecesLayer = memo(function PiecesLayer({ players, colors }: { players: Ga
   return (
     <>
       {players.flatMap((pl) => pl.roads.map((e) => { const l = roadLine(e); return (
-        <g key={e} data-road={e} data-owner={pl.id} className={isFresh(`r:${e}`) ? 'road-in' : undefined}>
-          <line {...l} pathLength={1} stroke="#14161c" strokeWidth="12" strokeLinecap="round" />
-          <line {...l} pathLength={1} stroke={colors[pl.id]} strokeWidth="7.5" strokeLinecap="round" />
-          <line {...l} pathLength={1} stroke="#fff" strokeOpacity=".28" strokeWidth="2" strokeLinecap="round" transform="translate(0 -1.5)" />
-        </g>); }))}
+        <g key={e} data-road={e} data-owner={pl.id} className={isFresh(`r:${e}`) ? 'road-in' : undefined}><RoadBar {...l} color={colors[pl.id]!} /></g>); }))}
       {players.flatMap((pl) => [...pl.settlements.map((v) => ({ v, city: false, id: pl.id })), ...pl.cities.map((v) => ({ v, city: true, id: pl.id }))]).map(({ v, city, id }) => {
         const p = P(v); return (
           <g key={`b${v}`} transform={`translate(${p.x} ${p.y})`} data-building={city ? 'city' : 'settlement'} data-owner={id}>
-            <g className={isFresh(`${city ? 'c' : 's'}:${v}`) ? 'pop-in' : undefined}><House color={colors[id]!} city={city} /></g>
+            <g className={isFresh(`${city ? 'c' : 's'}:${v}`) ? 'pop-in' : undefined}><g transform="scale(1.3)"><House color={colors[id]!} city={city} /></g></g>
           </g>); })}
     </>
   );
@@ -244,11 +243,14 @@ export const Board = memo(forwardRef<BoardHandle, BoardProps>(function Board({ v
           </g>); })}
         {hl?.vertices?.map((v) => { const p = P(v); return (
           <g key={v} transform={`translate(${p.x} ${p.y})`} className="hl-vertex" data-pick="vertex" data-id={v} onClick={pick('vertex', v)}>
-            <circle r="11" className="hl-pulse" /><circle r="22" fill="transparent" />
+            <circle r="11" className="hl-pulse" /><g className="spot-ghost" transform="scale(1.3)"><House color={pendingColor} ghost /></g><circle r="22" fill="transparent" />
           </g>); })}
-
-        {pending?.kind === 'road' && (() => { const l = roadLine(pending.id); return <g opacity=".8" pointerEvents="none"><line {...l} stroke="#14161c" strokeWidth="12" strokeLinecap="round" /><line {...l} stroke={pendingColor} strokeWidth="7.5" strokeLinecap="round" /></g>; })()}
-        {(pending?.kind === 'settlement' || pending?.kind === 'city') && (() => { const p = P(pending.id); return <g transform={`translate(${p.x} ${p.y})`} pointerEvents="none" className="ghost-bob"><House color={pendingColor} city={pending.kind === 'city'} ghost /></g>; })()}
+        {hl?.cityVertices?.map((v) => { const p = P(v); return (
+          <g key={`c${v}`} transform={`translate(${p.x} ${p.y})`} className="hl-vertex hl-city" data-pick="vertex" data-id={v} data-city onClick={pick('vertex', v)}>
+            <circle r="17" className="hl-pulse city" /><g className="spot-ghost" transform="scale(1.3)"><House color={pendingColor} city ghost /></g><circle r="24" fill="transparent" />
+          </g>); })}
+        {pending?.kind === 'road' && (() => { const l = roadLine(pending.id); return <g pointerEvents="none"><RoadBar {...l} color={pendingColor} ghost /></g>; })()}
+        {(pending?.kind === 'settlement' || pending?.kind === 'city') && (() => { const p = P(pending.id); return <g transform={`translate(${p.x} ${p.y})`} pointerEvents="none" className="ghost-bob"><g transform="scale(1.3)"><House color={pendingColor} city={pending.kind === 'city'} ghost /></g></g>; })()}
         {pending?.kind === 'robber' && (() => { const c = C(pending.id); return <g transform={`translate(${c.x - 27} ${c.y + 14})`} opacity=".7" pointerEvents="none"><Robber /></g>; })()}
       </svg>
       <div className="zoom-ctl">

@@ -9,7 +9,7 @@ export const DEV_TEXT: Record<string, string> = {
   yearOfPlenty: 'Take any two resources from the bank.', monopoly: 'Take every card of one resource from all players.', victoryPoint: '+1 hidden victory point.',
 };
 export const COLOR_HEX: Record<PlayerColor, string> = {
-  red: '#d9453b', blue: '#3f7be0', orange: '#ee8a2a', white: '#f1eee4', green: '#4fb060', purple: '#9757d6', yellow: '#e8cc3a', black: '#2b2b33',
+  red: '#f03a2e', blue: '#2f86f5', orange: '#ff9a1a', white: '#fbfaf2', green: '#35d048', purple: '#ab4cf5', yellow: '#ffdc14', black: '#3b3b48',
 };
 
 /** Human readable log line. `name` resolves a player id. */

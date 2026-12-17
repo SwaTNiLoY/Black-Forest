@@ -22,12 +22,13 @@ export function GameScreen({ env, hostId }: { env: GameEnvelope; hostId: string 
   const log = useStore((s) => s.log);
   const chat = useStore((s) => s.chat);
   const skew = useStore((s) => s.skew);
+  const fast = useStore((s) => s.prefs.fastBuild);
   const code = useStore((s) => s.session?.code);
   const boardRef = useRef<BoardHandle>(null);
   const [mode, setMode] = useState<Mode>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [victim, setVictim] = useState<string | null>(null);
-  const [modal, setModal] = useState<null | 'plenty' | 'monopoly' | 'settings' | 'rules' | 'info'>(null);
+  const [modal, setModal] = useState<null | 'plenty' | 'monopoly' | 'settings' | 'rules' | 'info' | 'leave'>(null);
   const [trade, setTrade] = useState<null | { counter?: TradeOffer }>(null);
   const [sheet, setSheet] = useState(false);
   const [volume, setVol] = useState(getVolume());
@@ -74,18 +75,58 @@ export function GameScreen({ env, hostId }: { env: GameEnvelope; hostId: string 
     if (trade.counter ? v.trade?.id !== trade.counter.id : !(myTurn && v.step === 'main')) setTrade(null);
   }, [trade, v.trade, v.step, myTurn]);
 
+  const res = v.yourResources;
+  const mainTurn = myTurn && v.step === 'main';
+  const left = { road: 15 - me.roads.length, settlement: 5 - me.settlements.length, city: 4 - me.cities.length };
+  const can = { road: covers(res, COST.road) && left.road > 0, settlement: covers(res, COST.settlement) && left.settlement > 0, city: covers(res, COST.city) && left.city > 0 && me.settlements.length > 0 };
+
+  /** Fast build: everything you can afford glows on the board — click a spot and it is built straight away. */
+  const quick = fast && mainTurn && !eff;
   const hl: Highlights | null = useMemo(() => {
+    if (quick) {
+      const h: Highlights = {};
+      if (can.road) h.edges = viewLegalRoads(v);
+      if (can.settlement) h.vertices = viewLegalSettlements(v);
+      if (can.city) h.cityVertices = viewLegalCities(v);
+      return h.edges?.length || h.vertices?.length || h.cityVertices?.length ? h : null;
+    }
     if (!eff) return null;
     if (eff === 'settlement') return { vertices: viewLegalSettlements(v) };
-    if (eff === 'city') return { vertices: viewLegalCities(v) };
+    if (eff === 'city') return { cityVertices: viewLegalCities(v) };
     if (eff === 'road') return { edges: viewLegalRoads(v) };
     return { hexes: v.tiles.map((t) => hexKey(t.q, t.r)).filter((h) => h !== v.robber) };
-  }, [eff, v]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eff, v, quick, can.road, can.settlement, can.city]);
 
+  const busy = useRef(false);
+  /** place immediately (fast build) */
+  const place = useCallback(async (kind: 'settlement' | 'city' | 'road' | 'robber', id: string, victimId?: string) => {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      const free = v.step === 'setupSettlement' || v.step === 'setupRoad';
+      if (kind === 'settlement') await store.act(free ? { type: 'setupSettlement', vertex: id } : { type: 'buildSettlement', vertex: id });
+      else if (kind === 'city') await store.act({ type: 'buildCity', vertex: id });
+      else if (kind === 'road') await store.act(free ? { type: 'setupRoad', edge: id } : { type: 'buildRoad', edge: id });
+      else await store.act(eff === 'knight' ? { type: 'playKnight', hex: id, victim: victimId } : { type: 'moveRobber', hex: id, victim: victimId });
+      setPending(null); setMode(null);
+    } finally { busy.current = false; }
+  }, [v.step, eff]);
+  const victimsAt = useCallback((hex: string) => {
+    const occ = viewOccupancy(v), ids = new Set<string>();
+    for (const c of hexCorners(hex)) { const o = occ.get(c); if (o && o.pid !== v.you) ids.add(o.pid); }
+    return [...ids];
+  }, [v]);
   const onPick = useCallback((kind: PickKind, id: string) => {
-    setPending(kind === 'vertex' ? { kind: eff === 'city' ? 'city' : 'settlement', id } : kind === 'edge' ? { kind: 'road', id } : { kind: 'robber', id });
-    setVictim(null);
-  }, [eff]);
+    const kindOf: 'settlement' | 'city' | 'road' | 'robber' = kind === 'hex' ? 'robber' : kind === 'edge' ? 'road' : (hl?.cityVertices?.includes(id) && !hl?.vertices?.includes(id)) ? 'city' : 'settlement';
+    if (fast) { // fast build: no pick-then-confirm
+      if (kindOf !== 'robber') return void place(kindOf, id);
+      const vs = victimsAt(id);
+      if (vs.length <= 1) return void place('robber', id, vs[0]); // nobody (or exactly one) to steal from: just do it
+    }
+    setPending({ kind: kindOf, id }); setVictim(null);
+  }, [fast, hl, place, victimsAt]);
+
   const robberCandidates = useMemo(() => {
     if (pending?.kind !== 'robber') return [];
     const occ = viewOccupancy(v), ids = new Set<string>();
@@ -109,9 +150,6 @@ export function GameScreen({ env, hostId }: { env: GameEnvelope; hostId: string 
     if (ok) { setPending(null); setMode(null); }
   };
 
-  const res = v.yourResources;
-  const mainTurn = myTurn && v.step === 'main';
-  const left = { road: 15 - me.roads.length, settlement: 5 - me.settlements.length, city: 4 - me.cities.length };
   const playDev = (t: DevCardType) => {
     if (t === 'knight') setMode('knight');
     else if (t === 'roadBuilding') void store.act({ type: 'playRoadBuilding' });
@@ -195,7 +233,14 @@ export function GameScreen({ env, hostId }: { env: GameEnvelope; hostId: string 
       {modal === 'settings' && (
         <Modal title="Settings" onClose={() => setModal(null)}>
           <label className="vol-row"><span>{volume === 0 ? '🔇' : '🔊'} Volume</span><input type="range" min="0" max="100" value={Math.round(volume * 100)} aria-label="Volume" onChange={(e) => { const x = Number(e.target.value) / 100; setVolume(x); setVol(x); }} onPointerUp={() => play('build')} /></label>
-          <div className="row"><button className="btn" onClick={() => { if (window.confirm('Leave the game? A bot will take over your seat.')) void store.leave(); }}>Leave game</button></div>
+          <label className="check-row" title="Everything you can afford glows on the board — click it and it is built at once, with no confirm button"><input type="checkbox" checked={fast} onChange={(e) => store.setFastBuild(e.target.checked)} /><span><b>Fast build</b> — click a glowing spot to build instantly</span></label>
+          <div className="row"><button className="btn" onClick={() => setModal('leave')} data-leave>Leave game…</button></div>
+        </Modal>
+      )}
+      {modal === 'leave' && (
+        <Modal title="Leave the game?" onClose={() => setModal(null)}>
+          <p>A bot will play your seat while you are away. Your seat stays reserved — you can come back at any time from the home screen with <b>Return to game</b>.</p>
+          <div className="row"><button className="btn primary" onClick={() => setModal(null)} data-stay>Stay in the game</button><button className="btn" onClick={() => void store.leave()} data-confirm-leave>Leave</button></div>
         </Modal>
       )}
       {modal === 'info' && (

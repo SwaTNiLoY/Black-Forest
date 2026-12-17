@@ -426,8 +426,8 @@ describe('bank trades with several cards at once', () => {
 });
 
 describe('bank size and development cards', () => {
-  it('bank size grows with the table: 19/19 for 2–4, 24/26 for 5–6, 30/34 for 7–8 (resources each / development cards)', () => {
-    const expected: Array<[number, number, number]> = [[2, 19, 19], [3, 19, 19], [4, 19, 19], [5, 24, 26], [6, 24, 26], [7, 30, 34], [8, 30, 34]];
+  it('bank size grows with the table: 19/25 for 2–4, 24/34 for 5–6, 30/43 for 7–8 (resources each / development cards)', () => {
+    const expected: Array<[number, number, number]> = [[2, 19, 25], [3, 19, 25], [4, 19, 25], [5, 24, 34], [6, 24, 34], [7, 30, 43], [8, 30, 43]];
     for (const [n, res, dev] of expected) {
       const s = newGame(n, 3);
       for (const r of ['wood', 'brick', 'sheep', 'wheat', 'ore'] as const) expect(s.bank[r]).toBe(res);
@@ -435,21 +435,25 @@ describe('bank size and development cards', () => {
       expect(getView(s, 'p0').bankCounts.wood).toBe(res); expect(getView(s, 'p0').devDeckCount).toBe(dev);
       // the deck keeps a sensible mix: mostly knights, some victory points, a few progress cards
       const c = (t: string) => s.devDeck.filter((x) => x === t).length;
-      expect(c('knight')).toBeGreaterThan(dev / 2); expect(c('victoryPoint')).toBeGreaterThanOrEqual(4);
-      expect(c('roadBuilding') + c('yearOfPlenty') + c('monopoly')).toBeGreaterThanOrEqual(4);
+      expect(c('knight')).toBeGreaterThan(dev / 2); expect(c('victoryPoint')).toBeGreaterThanOrEqual(5);
+      expect(c('roadBuilding') + c('yearOfPlenty') + c('monopoly')).toBeGreaterThanOrEqual(6);
     }
+  });
+  it('a 4-player deck is exactly 14 Knights, 5 Victory Points, 2 Road Building, 2 Year of Plenty, 2 Monopoly', () => {
+    const s = newGame(4, 3), c = (t: string) => s.devDeck.filter((x) => x === t).length;
+    expect([c('knight'), c('victoryPoint'), c('roadBuilding'), c('yearOfPlenty'), c('monopoly')]).toEqual([14, 5, 2, 2, 2]);
   });
   it('buying takes a card from the deck; playing one never puts it back', () => {
     let s = fresh(3); s.step = 'main'; give(s, 'p0', { sheep: 2, wheat: 2, ore: 2 });
     s = act(s, 'p0', { type: 'buyDevCard' });
-    expect(s.devDeck).toHaveLength(18); expect(s.players[0]!.devCards).toHaveLength(1);
+    expect(s.devDeck).toHaveLength(24); expect(s.players[0]!.devCards).toHaveLength(1);
     s.players[0]!.devCards = [{ type: 'knight', boughtTurn: 0 }]; // pretend it is an older knight so it can be played now
     const hex = key(MAIN_NUMBERED(s).find((t) => key(t) !== s.robber)!);
     s = act(s, 'p0', { type: 'playKnight', hex });
-    expect(s.devDeck).toHaveLength(18); // unchanged by playing
+    expect(s.devDeck).toHaveLength(24); // unchanged by playing
     expect(s.players[0]!.devCards).toHaveLength(0); // gone from the hand…
     expect(s.devPlayed).toEqual(['knight']);
-    expect(getView(s, 'p1').devDeckCount).toBe(18);
+    expect(getView(s, 'p1').devDeckCount).toBe(24);
     checkConservation(s);
   });
 });

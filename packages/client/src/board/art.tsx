@@ -13,12 +13,12 @@ export function shade(hex: string, amt: number): string {
 }
 
 const GROUND: Record<Exclude<TerrainType, 'sea'>, [string, string, string]> = {
-  forest: ['#4aab4e', '#37923f', '#276f31'],
-  pasture: ['#b8d84a', '#9cbd34', '#7a9a24'],
-  fields: ['#f3c64a', '#e0a92c', '#b98418'],
-  hills: ['#dc7440', '#bf572c', '#8f3d1d'],
-  mountains: ['#b3b7b2', '#979c97', '#6c726e'],
-  desert: ['#e2d195', '#cfbb7a', '#a8955a'],
+  forest: ['#5fd466', '#2fb347', '#17832f'],
+  pasture: ['#d2f25c', '#a9da34', '#7fb01c'],
+  fields: ['#ffdb55', '#f4b52b', '#c98a10'],
+  hills: ['#ff8c4f', '#e2662e', '#aa431b'],
+  mountains: ['#cdd3d6', '#a3acb1', '#737d83'],
+  desert: ['#f6e6a8', '#e2cb80', '#b9a35f'],
 };
 
 /** Shared <defs>: only cheap gradients (no blur or shadow filters, which made the board soft and slow). */
@@ -28,8 +28,9 @@ export function BoardDefs() {
       {(Object.keys(GROUND) as Array<keyof typeof GROUND>).map((k) => (
         <radialGradient key={k} id={`g-${k}`} cx="50%" cy="38%" r="80%"><stop offset="0%" stopColor={GROUND[k][0]} /><stop offset="100%" stopColor={GROUND[k][1]} /></radialGradient>
       ))}
-      <radialGradient id="g-ocean" cx="50%" cy="45%" r="75%"><stop offset="0%" stopColor="#3170ae" /><stop offset="100%" stopColor="#285a93" /></radialGradient>
-      <radialGradient id="g-fog" cx="50%" cy="40%" r="70%"><stop offset="0%" stopColor="#dcdde0" /><stop offset="100%" stopColor="#bfc1c5" /></radialGradient>
+      <radialGradient id="g-ocean" cx="50%" cy="45%" r="75%"><stop offset="0%" stopColor="#3b8fe0" /><stop offset="100%" stopColor="#2468b6" /></radialGradient>
+      <linearGradient id="g-light" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor="#fff" stopOpacity=".3" /><stop offset="45%" stopColor="#fff" stopOpacity="0" /><stop offset="100%" stopColor="#000" stopOpacity=".18" /></linearGradient>
+      <radialGradient id="g-fog" cx="50%" cy="40%" r="70%"><stop offset="0%" stopColor="#eef0f3" /><stop offset="100%" stopColor="#c7cbd1" /></radialGradient>
       <linearGradient id="g-pawn" x1="0" x2="1"><stop offset="0" stopColor="#dcdcdc" /><stop offset=".55" stopColor="#adadad" /><stop offset="1" stopColor="#848484" /></linearGradient>
     </defs>
   );
@@ -72,7 +73,12 @@ export function HexTile({ terrain, rel, q, r }: { terrain: TerrainType; rel: Arr
   return (
     <g>
       <polygon points={pts} fill={groundFill(terrain)} stroke={groundStroke(terrain)} strokeWidth="3" strokeLinejoin="round" />
-      <polygon points={inner} fill="none" stroke="#fff" strokeOpacity=".16" strokeWidth="2" strokeLinejoin="round" />
+      <polygon points={pts} fill="url(#g-light)" />
+      <polygon points={inner} fill="none" stroke="#fff" strokeOpacity=".2" strokeWidth="2" strokeLinejoin="round" />
+      {terrain !== 'sea' && (<g fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <polyline points={`${rel[4]!.x * 0.97},${rel[4]!.y * 0.97} ${rel[5]!.x * 0.97},${rel[5]!.y * 0.97} ${rel[0]!.x * 0.97},${rel[0]!.y * 0.97} ${rel[1]!.x * 0.97},${rel[1]!.y * 0.97}`} stroke="#fff" strokeOpacity=".4" strokeWidth="2.4" />
+        <polyline points={`${rel[1]!.x * 0.97},${rel[1]!.y * 0.97} ${rel[2]!.x * 0.97},${rel[2]!.y * 0.97} ${rel[3]!.x * 0.97},${rel[3]!.y * 0.97} ${rel[4]!.x * 0.97},${rel[4]!.y * 0.97}`} stroke="#000" strokeOpacity=".16" strokeWidth="2.4" />
+      </g>)}
       {(terrain === 'forest' || terrain === 'pasture' || terrain === 'fields') && <Tufts q={q} r={r} />}
       {res ? <Emblem res={res} r={19} cy={-17} /> : terrain === 'desert' ? <g transform="translate(0 -4) scale(1.3)"><Cactus /></g> : null}
     </g>
@@ -105,24 +111,55 @@ export function Robber() {
   );
 }
 
-/** House (settlement) or city, drawn centred on the vertex. */
+const INK = '#1a1a24';
+
+/** Settlement (cottage with a two-tone roof and chimney) or city (hall with a flagged tower), centred on the vertex. */
 export function House({ color, city, ghost }: { color: string; city?: boolean; ghost?: boolean }) {
-  const dark = shade(color, -0.45), light = shade(color, 0.35);
+  const roofLit = shade(color, 0.22), roofShade = shade(color, -0.28), wall = shade(color, 0.78), wallShade = shade(color, 0.45);
+  const glow = '#ffe27a';
   return city ? (
     <g opacity={ghost ? 0.65 : 1}>
-      <ellipse cx="0" cy="13" rx="19" ry="4" fill="#000" opacity=".28" />
-      <path d="M-16 12V-1H-5V-9L3-16 11-9V-3H16V12Z" fill={color} stroke="#17171c" strokeWidth="2" strokeLinejoin="round" />
-      <path d="M-5-9L3-16 11-9 8-9 3-13-2-9Z" fill={light} />
-      <path d="M11-3H16V12H11Z" fill={dark} opacity=".5" />
-      <rect x="-2" y="3" width="5" height="9" fill="#17171c" opacity=".55" /><rect x="6" y="1" width="3" height="3" fill="#fff" opacity=".7" /><rect x="-12" y="4" width="3" height="3" fill="#fff" opacity=".7" />
+      <ellipse cx="0" cy="13" rx="21" ry="4.5" fill="#000" opacity=".3" />
+      {/* hall */}
+      <rect x="-5" y="-1" width="23" height="13" fill={wall} stroke={INK} strokeWidth="1.8" />
+      <rect x="9" y="-1" width="9" height="13" fill={wallShade} opacity=".55" />
+      <rect x="11" y="-14" width="4.2" height="9" fill="#b0503e" stroke={INK} strokeWidth="1.3" />
+      <path d="M-7 -1L6.5 -13 20 -1Z" fill={roofShade} /><path d="M-7 -1L6.5 -13 6.5 -1Z" fill={roofLit} /><path d="M-7 -1L6.5 -13 20 -1Z" fill="none" stroke={INK} strokeWidth="1.9" strokeLinejoin="round" />
+      <rect x="3.6" y="4" width="5.4" height="8" rx="1" fill="#6a3d1c" stroke={INK} strokeWidth="1" />
+      <rect x="-1.5" y="3" width="3.6" height="3.6" fill={glow} stroke={INK} strokeWidth=".9" /><rect x="12" y="3" width="3.6" height="3.6" fill={glow} stroke={INK} strokeWidth=".9" />
+      {/* tower with a pennant */}
+      <rect x="-19" y="-10" width="13" height="22" fill={wall} stroke={INK} strokeWidth="1.8" />
+      <rect x="-12" y="-10" width="6" height="22" fill={wallShade} opacity=".55" />
+      <path d="M-21 -10L-12.5 -24 -4 -10Z" fill={roofShade} /><path d="M-21 -10L-12.5 -24 -12.5 -10Z" fill={roofLit} /><path d="M-21 -10L-12.5 -24 -4 -10Z" fill="none" stroke={INK} strokeWidth="1.9" strokeLinejoin="round" />
+      <path d="M-12.5 -24V-31" stroke={INK} strokeWidth="1.6" /><path d="M-12.5 -31L-5 -29 -12.5 -26.5Z" fill="#fff" stroke={INK} strokeWidth="1.2" strokeLinejoin="round" />
+      <rect x="-15" y="-5" width="4.2" height="5" rx="2" fill={glow} stroke={INK} strokeWidth=".9" />
+      <path d="M-17 -8L-14 -22" stroke="#fff" strokeOpacity=".55" strokeWidth="1.6" strokeLinecap="round" />
     </g>
   ) : (
     <g opacity={ghost ? 0.65 : 1}>
-      <ellipse cx="0" cy="12" rx="14" ry="3.5" fill="#000" opacity=".28" />
-      <path d="M-11 11V-2L0-13 11-2V11Z" fill={color} stroke="#17171c" strokeWidth="2" strokeLinejoin="round" />
-      <path d="M-11-2L0-13 11-2 8-2 0-9-8-2Z" fill={light} />
-      <path d="M5-4L11-2V11H5Z" fill={dark} opacity=".45" />
-      <rect x="-3" y="3" width="6" height="8" rx="1" fill="#17171c" opacity=".6" />
+      <ellipse cx="0" cy="12" rx="15" ry="3.8" fill="#000" opacity=".3" />
+      <rect x="-9" y="-1" width="18" height="12" fill={wall} stroke={INK} strokeWidth="1.8" />
+      <rect x="2" y="-1" width="7" height="12" fill={wallShade} opacity=".55" />
+      <rect x="4.5" y="-12" width="4" height="8" fill="#b0503e" stroke={INK} strokeWidth="1.3" />
+      <path d="M-12 0L0 -14 12 0Z" fill={roofShade} /><path d="M-12 0L0 -14 0 0Z" fill={roofLit} /><path d="M-12 0L0 -14 12 0Z" fill="none" stroke={INK} strokeWidth="1.9" strokeLinejoin="round" />
+      <path d="M-9.5 -2L-2.5 -10" stroke="#fff" strokeOpacity=".6" strokeWidth="1.7" strokeLinecap="round" />
+      <rect x="-2.4" y="4" width="4.8" height="7" rx="1" fill="#6a3d1c" stroke={INK} strokeWidth="1" />
+      <rect x="-7.4" y="2.4" width="3.6" height="3.6" fill={glow} stroke={INK} strokeWidth=".9" /><rect x="3.8" y="2.4" width="3.6" height="3.6" fill={glow} stroke={INK} strokeWidth=".9" />
+    </g>
+  );
+}
+
+/** A glossy road segment between two points: dark outline, coloured body, lit top edge, shaded bottom edge, plank ticks. */
+export function RoadBar({ x1, y1, x2, y2, color, ghost }: { x1: number; y1: number; x2: number; y2: number; color: string; ghost?: boolean }) {
+  const l = { x1, y1, x2, y2 };
+  return (
+    <g opacity={ghost ? 0.8 : 1} strokeLinecap="round">
+      <line {...l} pathLength={1} stroke="#000" strokeOpacity=".25" strokeWidth="13" transform="translate(0 2)" />
+      <line {...l} pathLength={1} stroke={INK} strokeWidth="13" />
+      <line {...l} pathLength={1} stroke={color} strokeWidth="9" />
+      <line {...l} pathLength={1} stroke={shade(color, -0.32)} strokeOpacity=".7" strokeWidth="3.4" transform="translate(0 2.3)" />
+      <line {...l} pathLength={1} stroke={shade(color, 0.5)} strokeOpacity=".85" strokeWidth="2.6" transform="translate(0 -2.1)" />
+      <line {...l} stroke={shade(color, -0.45)} strokeOpacity=".45" strokeWidth="9" strokeLinecap="butt" strokeDasharray="1.2 7" />
     </g>
   );
 }

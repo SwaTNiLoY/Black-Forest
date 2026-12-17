@@ -10,6 +10,7 @@ export function Home() {
   const [code, setCode] = useState(urlRoom.toUpperCase());
   const [rooms, setRooms] = useState<PublicRoom[]>([]);
   const [busy, setBusy] = useState(false);
+  const session = useStore((s) => s.session);
   useEffect(() => {
     let live = true;
     const load = () => fetch('/api/public-rooms').then((r) => r.json()).then((d) => live && setRooms(d)).catch(() => {});
@@ -29,6 +30,13 @@ export function Home() {
         <h1>Black Forest</h1>
         <p>Settle the woods, trade with rivals and chart the islands hidden in the fog.</p>
       </div>
+      {session?.away && (
+        <section className="panel home-card resume" data-resume>
+          <h2>Your game is still running</h2>
+          <p className="muted">Room <b>{session.code}</b> — a bot is playing your seat. Come back any time.</p>
+          <div className="row"><button className="btn primary big" disabled={status !== 'online'} onClick={() => void store.returnToGame()}>Return to game</button><button className="btn ghost" onClick={() => store.forgetGame()}>Forget it</button></div>
+        </section>
+      )}
       <section className="panel home-card">
         <label className="field"><span>Your name</span>
           <input value={name} maxLength={20} onChange={(e) => setName(e.target.value)} placeholder="Enter a name" autoFocus />

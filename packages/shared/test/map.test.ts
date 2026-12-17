@@ -18,9 +18,9 @@ describe('Black Forest map (exact layout)', () => {
     expect(m.startRobber).toBe('0,0');
     for (const [q, r] of FOREST_LAKE) expect(m.tiles.some((t) => t.q === q && t.r === r)).toBe(false);
   });
-  it('is the same visible board for every seed, and for every table of up to 6 players', () => {
+  it('is the same visible board for every seed, and for every table of up to 4 players', () => {
     const vis = (n: number, s: number) => JSON.stringify(generateMap(n, s).tiles.filter((t) => t.island === 'main'));
-    expect(vis(2, 1)).toBe(vis(6, 99));
+    expect(vis(2, 1)).toBe(vis(4, 99));
     expect(vis(4, 5)).toBe(JSON.stringify(FOREST_VISIBLE.map(([q, r, terrain, number]) => ({ q, r, terrain, number, island: 'main' }))));
   });
   it('has six 2:1 wood ports on the lake shore, each on a real land edge', () => {
@@ -31,10 +31,10 @@ describe('Black Forest map (exact layout)', () => {
     expect(m.ports[0]!.edge).toBe(hexEdgeKey(hexKey(0, -1), 5));
   });
   it('fills the fog (26 hexes for 2–4 players, more rings for bigger tables)', () => {
-    for (const [n, expected] of [[2, 30], [4, 30], [5, 60], [6, 60], [7, 66], [8, 66]] as const) {
+    for (const [n, expected] of [[2, 30], [4, 30], [5, 24], [6, 24], [7, 66], [8, 66]] as const) {
       const m = generateMap(n, 3);
       expect(m.islands.filter((i) => i.hidden).length).toBe(expected);
-      expect(hexesWithin(fogRadiusFor(n)).length - (n >= 7 ? 61 : 31)).toBe(expected);
+      expect(hexesWithin(fogRadiusFor(n)).length - (n >= 7 ? 61 : n >= 5 ? 37 : 31)).toBe(expected);
       for (const i of m.islands.filter((x) => x.hidden)) expect(i.fogHexes).toHaveLength(1);
     }
   });
@@ -104,5 +104,44 @@ describe('big tables start with a third layer of trees', () => {
     }
     expect(legal.length).toBeGreaterThan(80);
     expect(worst).toBeGreaterThanOrEqual(24);
+  });
+});
+
+describe('map size and ports by table size', () => {
+  it('2–4: the original 24 trees / 30 clouds; 5–6: compact 30 trees / 24 clouds; 7–8: big 54 trees / 66 clouds', () => {
+    const shape = (n: number) => { const m = generateMap(n, 4); return [m.tiles.filter((t) => t.terrain === 'forest' && t.island === 'main').length, m.tiles.filter((t) => t.island !== 'main').length]; };
+    expect([2, 3, 4].map(shape)).toEqual([[24, 30], [24, 30], [24, 30]]);
+    expect([5, 6].map(shape)).toEqual([[30, 24], [30, 24]]);
+    expect([7, 8].map(shape)).toEqual([[54, 66], [54, 66]]);
+    // the 5–6 board keeps every original ring number and only adds the six corner hexes
+    const m4 = generateMap(4, 4).tiles.filter((t) => t.island === 'main'), m6 = generateMap(6, 4).tiles.filter((t) => t.island === 'main');
+    for (const t of m4) expect(m6.find((x) => x.q === t.q && x.r === t.r)).toMatchObject({ terrain: t.terrain, number: t.number });
+    expect(m6.length - m4.length).toBe(6);
+  });
+  it('ports: 6 wood 2:1 everywhere (unchanged), plus 3 generic 3:1 for 5–6 and 6 for 7–8 — all on forest-facing lake shore edges', () => {
+    const wood4 = generateMap(4, 1).ports.map((p) => p.edge);
+    for (const [n, generic] of [[2, 0], [4, 0], [5, 3], [6, 3], [7, 6], [8, 6]] as const) for (const seed of [1, 2, 3, 9]) {
+      const m = generateMap(n, seed), b = getBoard(m);
+      expect(m.ports.filter((p) => p.type === 'wood').map((p) => p.edge)).toEqual(wood4); // the original six, in the original places
+      expect(m.ports.filter((p) => p.type === 'generic')).toHaveLength(generic);
+      expect(m.ports).toHaveLength(6 + generic);
+      expect(new Set(m.ports.map((p) => p.edge)).size).toBe(m.ports.length); // no two ports on one edge
+      for (const p of m.ports) {
+        const e = b.edges.get(p.edge)!; expect(e).toBeTruthy();
+        expect(e.hexes.some((h) => b.tiles.get(h)!.island === 'main' && b.tiles.get(h)!.terrain === 'forest')).toBe(true); // a forest on the shore side
+        expect(e.hexes.every((h) => b.tiles.get(h)!.island === 'main')).toBe(true); // never hidden by a cloud
+      }
+    }
+    expect(JSON.stringify(generateMap(7, 5).ports)).toBe(JSON.stringify(generateMap(7, 5).ports)); // deterministic
+  });
+  it('the compact 5–6 board still has room for 12 opening settlements, even in the worst packing', () => {
+    const s = newGame(6, 3), legal = legalSettlementVertices(s, 'p0'), b = getBoard(s.map);
+    let worst = Infinity;
+    for (let k = 0; k < 400; k++) {
+      const order = [...legal].sort(() => Math.random() - 0.5), used = new Set<string>(); let n = 0;
+      for (const v of order) { if (used.has(v) || b.vertices.get(v)!.adj.some((a) => used.has(a))) continue; used.add(v); n++; }
+      worst = Math.min(worst, n);
+    }
+    expect(worst).toBeGreaterThanOrEqual(14);
   });
 });

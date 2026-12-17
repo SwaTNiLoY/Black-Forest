@@ -207,7 +207,7 @@ describe('house rules', () => {
     expect(ctx.server.rooms.get(a.session!.code)!.game!.bank.wood).toBe(19);
   });
   it('plain rooms keep the standard rules, and the bank is sized for the table', async () => {
-    for (const [bots, res, dev] of [[3, 19, 19], [5, 24, 26], [7, 30, 34]] as const) {
+    for (const [bots, res, dev] of [[3, 19, 25], [5, 24, 34], [7, 30, 43]] as const) {
       ctx = await boot();
       const a = ctx.client(); await a.create('Host', { maxPlayers: bots + 1 });
       for (let i = 0; i < bots; i++) await a.call('room:addBot');
@@ -219,4 +219,37 @@ describe('house rules', () => {
       await ctx.stop();
     }
   }, 20000);
+});
+
+describe('leaving and coming back', () => {
+  it('leaving a running game keeps your seat: a bot plays, and you can return with the saved token and get control back', async () => {
+    ctx = await boot({ botDelayMs: 0 });
+    const a = ctx.client(); const r = await a.create('Leaver', { maxPlayers: 3, shuffleOrder: false });
+    await a.call('room:addBot'); await a.call('room:addBot'); await a.call('room:start');
+    const sess = a.session!;
+    expect((await a.call('room:leave')).ok).toBe(true);
+    const room = ctx.server.rooms.get(r.code)!;
+    const me = room.members.find((m) => m.id === sess.playerId)!;
+    expect(me.botControlled).toBe(true); expect(me.token).toBe(sess.token); // seat and token are kept
+    expect(ctx.server.rooms.get(r.code)).toBeTruthy(); // the room stays open
+    const b = ctx.client(); await b.ready();
+    expect((await b.call('room:rejoin', { code: r.code, playerId: sess.playerId, token: 'wrong' })).ok).toBe(false);
+    expect((await b.call('room:rejoin', { code: r.code, playerId: sess.playerId, token: sess.token })).ok).toBe(true);
+    const g = await b.until(() => b.game);
+    expect(g.botControlled[sess.playerId]).toBe(false); expect(g.connected[sess.playerId]).toBe(true);
+    expect(me.botControlled).toBe(false); // control is back with the human
+  });
+  it('a player replaced by a bot after a dropped connection can come back too', async () => {
+    ctx = await boot({ reconnectWindowMs: 100, botDelayMs: 1000 });
+    const a = ctx.client(); const r = await a.create('Weak signal', { maxPlayers: 2, shuffleOrder: false });
+    await a.call('room:addBot'); await a.call('room:start');
+    const sess = a.session!; a.socket.close();
+    const me = ctx.server.rooms.get(r.code)!.members.find((m) => m.id === sess.playerId)!;
+    await a.until(() => true); const t0 = Date.now(); while (!me.botControlled && Date.now() - t0 < 3000) await new Promise((x) => setTimeout(x, 20));
+    expect(me.botControlled).toBe(true);
+    const b = ctx.client(); await b.ready();
+    expect((await b.call('room:rejoin', { code: r.code, playerId: sess.playerId, token: sess.token })).ok).toBe(true);
+    const g = await b.until(() => b.game);
+    expect(g.botControlled[sess.playerId]).toBe(false);
+  });
 });

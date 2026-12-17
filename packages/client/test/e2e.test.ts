@@ -49,4 +49,22 @@ describe('client store against the real server', () => {
     expect(back.view.you).toBe(before.playerId);
     expect(back.view.players.find((p) => p.id === before.playerId)!.settlements).toContain(v0);
   }, 30000);
+
+  it('leaving a running game keeps the seat; the app does not rejoin by itself while away, and "Return to game" gets control back', async () => {
+    const before = store.getState().session!;
+    await store.leave();
+    expect(store.getState().session).toMatchObject({ code: before.code, playerId: before.playerId, token: before.token, away: true });
+    expect(store.getState().game).toBeNull(); expect(store.getState().lobby).toBeNull();
+    expect(localStorage.getItem('bf.session')).toContain('"away":true');
+    // a connection hiccup while away must not drag the player back in
+    (store as unknown as { socket: { io: { engine: { close(): void } } } }).socket.io.engine.close();
+    await until(() => store.getState().status === 'offline'); await until(() => store.getState().status === 'online', 8000);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(store.getState().lobby).toBeNull();
+    // …and coming back works
+    expect(await store.returnToGame()).toBe(true);
+    const g = await until(() => store.getState().game);
+    expect(g.view.you).toBe(before.playerId);
+    expect(store.getState().session!.away).toBeUndefined();
+  }, 30000);
 });

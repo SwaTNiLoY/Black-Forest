@@ -111,11 +111,11 @@ export function PlayerCard({ p, me, active, bot, connected, bc, hiddenPoints, to
   return (
     <div className={`pc ${me ? 'me' : 'opp'} ${active ? 'active' : ''}`} data-player={p.id}>
       <div className="pc-name">{p.name}{bc && <span className="tag">Bot</span>}{!connected && !bot && <span className="tag warn">Offline</span>}</div>
-      <div className="pc-av"><Avatar color={col} bot={bot} size={me ? 74 : 54} /><span className="ribbon">{me && hiddenPoints > 0 ? `${p.points} (${total})` : p.points}</span></div>
+      <div className="pc-av"><Avatar color={col} bot={bot} size={me ? 52 : 38} /><span className="ribbon">{me && hiddenPoints > 0 ? `${p.points} (${total})` : p.points}</span></div>
       <div className="pc-stat" title="Resource cards"><UnknownCard n={p.resourceCount < 0 ? '?' : p.resourceCount} className="sm" /></div>
       <div className="pc-stat" title="Development cards"><DevFace n={p.devCardCount < 0 ? '?' : p.devCardCount} className="sm" /></div>
-      <div className={`pc-stat ico ${p.hasLargestArmy ? 'gold' : ''}`} title="Knights played"><ArmyIcon color={p.hasLargestArmy ? '#e0b028' : me ? '#6d6a62' : '#cfcbc0'} /><b>{p.playedKnights}</b></div>
-      <div className={`pc-stat ico ${p.hasLongestRoad ? 'gold' : ''}`} title="Longest road"><RoadLenIcon color={p.hasLongestRoad ? '#e0b028' : me ? '#6d6a62' : '#cfcbc0'} /><b>{p.roadLength}</b></div>
+      <div className={`pc-stat ico ${p.hasLargestArmy ? 'gold' : ''}`} title="Knights played"><ArmyIcon size={me ? 30 : 26} color={p.hasLargestArmy ? '#e0b028' : me ? '#6d6a62' : '#cfcbc0'} /><b>{p.playedKnights}</b></div>
+      <div className={`pc-stat ico ${p.hasLongestRoad ? 'gold' : ''}`} title="Longest road"><RoadLenIcon size={me ? 32 : 28} color={p.hasLongestRoad ? '#e0b028' : me ? '#6d6a62' : '#cfcbc0'} /><b>{p.roadLength}</b></div>
     </div>
   );
 }

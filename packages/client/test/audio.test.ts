@@ -43,6 +43,17 @@ describe('sound', () => {
     expect(fa.starts.length).toBe(before + 4);
     expect(Math.max(...fa.starts.slice(0, before)) - 0).toBeLessThan(2.2);
   });
+  it('longest road and largest army have different tunes, are smooth (one at a time) and never repeat in a burst', async () => {
+    const fa = fakeAudio(); const a = await import('../src/audio');
+    a.__resetAudio();
+    a.play('road'); const road = [...fa.starts];
+    fa.starts.length = 0; a.__resetAudio(); a.play('army'); const army = [...fa.starts];
+    expect(road).toHaveLength(4); expect(army).toHaveLength(4); // two distinct four-note phrases
+    fa.starts.length = 0; a.__resetAudio();
+    a.play('road'); a.play('road'); a.play('army'); // a repeat of the same sound is dropped; a different one queues after it
+    expect(fa.starts).toHaveLength(8);
+    expect(Math.min(...fa.starts.slice(4)) - Math.min(...fa.starts.slice(0, 4))).toBeGreaterThanOrEqual(0.95);
+  });
   it('volume 0 is silent and the setting is remembered', async () => {
     const fa = fakeAudio(); const a = await import('../src/audio');
     a.__resetAudio(); a.setVolume(0); a.play('build');

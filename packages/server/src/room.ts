@@ -153,12 +153,13 @@ export class Room {
     }
     this.touch(); this.pushUpdate();
   }
-  /** Leave a room. In-game the seat is handed to a bot so the game can finish. */
+  /** Leave a room. In the lobby the seat is freed; in a running game a bot plays it and the player can return. */
   leave(id: string) {
     const m = this.member(id);
     if (!this.game) return this.dropMember(m, false);
-    m.botControlled = true; m.connected = false; m.socketId = null; m.token = ''; // token cleared: cannot rejoin
-    if (id === this.hostId) { const nx = this.members.find((x) => !x.isBot && x.token); if (nx) this.hostId = nx.id; }
+    // a bot plays the seat while the player is away; the seat (and its token) is kept, so they can come back any time
+    m.botControlled = true; m.connected = false; m.socketId = null; m.disconnectedAt = this.deps.now(); this.clearDc(id);
+    if (id === this.hostId) { const nx = this.members.find((x) => !x.isBot && x.id !== id && x.connected); if (nx) this.hostId = nx.id; }
     this.afterChange();
   }
 
